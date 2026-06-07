@@ -1,0 +1,19 @@
+[project]
+name = "piplus-soccer-sim2sim"
+version = "0.1.0"
+description = "Self-contained PiPlus soccer sim2sim runner for MuJoCo."
+requires-python = ">=3.10"
+dependencies = [
+    "mujoco>=3.2.0",
+    "numpy>=1.24",
+    "onnxruntime>=1.17",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+keyboard = [
+    "pynput>=1.7",
+]
+
+[tool.uv]
+package = false

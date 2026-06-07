@@ -1,0 +1,26 @@
+<mujoco model="piplus_soccer_scene">
+  <include file="/Users/tax/Downloads/piplus_soccer_sim2sim/sim2sim/_generated_xml/PiPlus_S_12L8A0G2H0W_robot_only.xml" />
+  <statistic center="0.5 0.0 0.4" extent="3.0" />
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0" />
+    <rgba haze="0.15 0.25 0.35 1" />
+    <global azimuth="-130" elevation="-20" offwidth="1920" offheight="1080" />
+  </visual>
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072" />
+    <texture type="2d" name="groundplane" builtin="checker" mark="edge" rgb1="0.15 0.45 0.2" rgb2="0.1 0.35 0.15" markrgb="0.9 0.9 0.9" width="300" height="300" />
+    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="5 5" reflectance="0.1" />
+    <material name="ball_mat" rgba="1.0 0.55 0.0 1.0" />
+  </asset>
+  <worldbody>
+    <light pos="0 0 4" dir="0 0 -1" directional="true" />
+    <geom name="floor" type="plane" size="0 0 0.05" material="groundplane"
+          friction="1.0 0.005 0.0001" group="0" condim="3" />
+    <body name="ball" pos="3.5 0.0 0.11">
+      <freejoint name="ball_free" />
+      <geom name="ball_geom" type="sphere" size="0.11" mass="0.45"
+            material="ball_mat" group="0" condim="6" priority="1"
+            friction="0.6 0.01 0.0001" solref="0.02 0.400" solimp="0.9 0.95 0.001" />
+    </body>
+  </worldbody>
+</mujoco>
