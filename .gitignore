@@ -1,0 +1,44 @@
+# Python 缓存与编译文件
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# 日志与调试文件
+logs/
+debug_logs/
+*.log
+
+# 策略/步态模型产物
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.npz
+*.pkl
+simulation/motrixsim/assets/robots/k1/generated_visuals_binary_urdf/
+
+# legged_gym 只保留 MOS-SIM 默认 K1 legged policy，忽略其余训练配置和资源。
+legged_gym/*
+!legged_gym/
+!legged_gym/policy/
+legged_gym/policy/*
+!legged_gym/policy/booster_k1/
+legged_gym/policy/booster_k1/*
+!legged_gym/policy/booster_k1/model_4700.onnx
+legged_gym/**/__pycache__/
+legged_gym/**/*.pyc
+
+# 虚拟环境与依赖
+envs/
+venv/
+.venv/
+*.egg-info/
+dist/
+build/
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
