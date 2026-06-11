@@ -1,0 +1,36 @@
+# Python 缓存与编译文件
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# 日志与调试文件
+logs/
+debug_logs/
+*.log
+
+# 虚拟环境与依赖
+envs/
+venv/
+.venv/
+.venv-*/
+*.egg-info/
+dist/
+build/
+
+# 离线依赖包（体积大，不入库）
+offline_env/
+*.zip
+*.whl
+
+# 第三方样例环境（含 Git LFS 资产，与小派踢球仿真无关）
+simulation/MotrixLab-main/
+
+# 仿真运行时状态
+simulation/.labbridge_sim_manager_registry.json
+
+# 编辑器与系统文件
+.vscode/
+.idea/
+.DS_Store
