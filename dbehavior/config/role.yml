@@ -35,18 +35,18 @@ dbehavior:
   startup:
     robot_1:
       # \NOTE: 仿真中红蓝 1 号机器人共享该启动模板。
-      start_pos: [0, -300, 90]
-      init_pos: [-170, 110, 0]
+      start_pos: [100, -300, 90]
+      init_pos: [170, -200, 0]
       reset_mode: point
     robot_2:
-      start_pos: [-75, -300, 90]
+      start_pos: [0, -300, 90]
       init_pos: [-170, -110, 0]
       reset_mode: point
     robot_3:
       # \NOTE:  在workshop分支内，按队友坐标系
       # start_pos: [-250, -300, 90]
-      start_pos: [-250, 300, -90]
-      init_pos: [-270, 90, 0]
+      start_pos: [-100, -300, 90]
+      init_pos: [-270, -90, 0]
       reset_mode: point
     robot_4:
       start_pos: [-250, -300, 90]
