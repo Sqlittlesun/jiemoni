@@ -1,12 +1,3 @@
-# Global overrides (suppress rospy.get_param warnings in simulation mode)
-global:
-  robot_id: null
-  attack_right: true
-  use_dribble: true
-  simulation: true
-  team_number: 12
-  role: null
-
 dbehavior:
   geometry:
     field_length: 900

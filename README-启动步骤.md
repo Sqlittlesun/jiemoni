@@ -3,15 +3,15 @@
 本项目运行时分为两端：
 
 - **仿真端（Sim）**：运行 `simulation/motrixsim`，负责物理仿真、ZMQ 服务和 WebView 画面。
-- **决策端（Decider）**：运行 `decider/decider.py`，以客户端方式连接仿真端并控制指定机器人。
+- **决策端（MOS Adapter 或旧 Decider）**：运行 `mos_adapter.runtime.sim_runner` 或 `decider/decider.py`，以客户端方式连接仿真端并控制指定机器人。
 
-当前版本已经将 `decider/user_entry.py` 替换为 WSH/dbehavior 风格的仿真适配决策。启动方式不需要改成 ROS，也不需要启动 `MOS-dev0602-wsh-gc` 的 ROS 节点；继续按本项目原有 ZMQ 仿真流程启动即可。
+推荐新的 MOS 接入使用 `mos_adapter.runtime.sim_runner`。它会加载根目录的 `dbehavior/` 和 `ext/`，安装 ROS-free shim，并把启动参数注入为 MOS 需要的环境变量和 ROS 参数。旧 `decider/` 仍保留为 legacy 决策入口。
 
 ## 目录
 
 - [一、环境准备](#一环境准备)
 - [二、启动 Sim Manager（推荐）](#二启动-sim-manager推荐)
-- [三、启动 Decider 决策端](#三启动-decider-决策端)
+- [三、启动 MOS Adapter 决策端](#三启动-mos-adapter-决策端)
 - [四、纯命令行启动仿真](#四纯命令行启动仿真)
 - [五、多机器人启动建议](#五多机器人启动建议)
 - [六、常见问题](#六常见问题)
@@ -24,7 +24,7 @@
 | 环境名 | Python 版本 | 用途 |
 |---|---|---|
 | `motrixsim0508` | 3.12 | 运行 `simulation/motrixsim` 和 Sim Manager |
-| `k2` | 3.8 | 运行 Decider 决策端 |
+| `k2` | 3.8 | 运行 MOS Adapter 或旧 Decider 决策端 |
 
 ### 1.1 安装 Conda
 
@@ -65,6 +65,7 @@ pip install -r decider/requirements.txt
 
 ```bash
 python3 -m py_compile decider/user_entry.py decider/decider.py
+python3 -m py_compile $(find mos_adapter -name '*.py' -print)
 ```
 
 ## 二、启动 Sim Manager（推荐）
@@ -94,44 +95,82 @@ python simulation/motrixsim/sim_manager.py --host 0.0.0.0 --port 8000
 2. `zmq_port`、`webview_port` 可留空，让 Manager 自动分配。
 3. 点击 **Start** 启动仿真实例。
 4. 在 `Scanned Sim Processes` 查看 `PID`、`ZMQ Port`、`Team Size`、`WebView`。
-5. 将 `ZMQ Port` 用到 Decider 启动命令的 `--port` 参数中。
+5. 将 `ZMQ Port` 用到决策端启动命令的 `--port` 参数中。
 
-## 三、启动 Decider 决策端
+## 三、启动 MOS Adapter 决策端
 
 打开新的终端，在项目根目录执行：
 
 ```bash
 conda activate k2
 
-# 红队 0 号，--port 替换为 Sim Manager 显示的 ZMQ 端口
-python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color red --id 0
+# 红队仿真 player 0，MOS robot 1；--port 替换为 Sim Manager 显示的 ZMQ 端口
+python -m mos_adapter.runtime.sim_runner \
+  --ip 127.0.0.1 --port 5555 \
+  --color red \
+  --player-id 0 \
+  --robot-id 1 \
+  --quiet-mos-logs
 ```
 
 常用示例：
 
 ```bash
 # 红队
-python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color red --id 0
-python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color red --id 1
-python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color red --id 2
+python -m mos_adapter.runtime.sim_runner --ip 127.0.0.1 --port 5555 --color red --player-id 0 --robot-id 1
+python -m mos_adapter.runtime.sim_runner --ip 127.0.0.1 --port 5555 --color red --player-id 1 --robot-id 2
+python -m mos_adapter.runtime.sim_runner --ip 127.0.0.1 --port 5555 --color red --player-id 2 --robot-id 3
 
 # 蓝队
-python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color blue --id 0
-python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color blue --id 1
-python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color blue --id 2
+python -m mos_adapter.runtime.sim_runner --ip 127.0.0.1 --port 5555 --color blue --player-id 0 --robot-id 1
+python -m mos_adapter.runtime.sim_runner --ip 127.0.0.1 --port 5555 --color blue --player-id 1 --robot-id 2
+python -m mos_adapter.runtime.sim_runner --ip 127.0.0.1 --port 5555 --color blue --player-id 2 --robot-id 3
 ```
 
 主要参数：
 
 | 参数 | 说明 |
 |---|---|
-| `--simulation` | 使用仿真模式 |
 | `--ip` | 仿真端所在主机 IP，同机一般是 `127.0.0.1` |
 | `--port` | 仿真端 ZMQ 端口，通常从 Sim Manager 页面复制 |
 | `--color` | 队伍颜色，`red` 或 `blue` |
-| `--id` | 队内机器人编号，通常为 `0..6` |
+| `--player-id` | 仿真队内编号，0-based，用于选择 `robot_rp0/rp1` 或 `robot_bp0/bp1` |
+| `--robot-id` | MOS 机器人编号，1-based，用于 `ZJUDANCER_ROBOTID` 和 `~RobotId`；不传时默认 `player_id + 1` |
+| `--quiet-mos-logs` | 屏蔽 MOS dbehavior 内部大量 `print/ros_shim` 日志，只保留 runner 启动信息和最终 summary |
+| `--debug-coordinates` | 打印 sim→MOS 位姿、球坐标、行为目标、planner phase 和 `cmd_vel`，用于排查坐标/方向问题 |
+| `--gc-state` | 覆盖 MOS 侧看到的裁判盒状态；调试时可用 `--gc-state playing` 跳过仿真裁判盒的 READY/SET 等待 |
+| `--ball-visible` | 球感知模式：`always`、`never`、`fov` |
+| `--ball-dropout-prob` | 每帧屏蔽球的概率 |
+| `--robot-pose-noise-std-cm` | 机器人位姿 x/y 高斯噪声，单位 cm |
+| `--ball-global-noise-std-cm` | 全局球位置高斯噪声，单位 cm |
+| `--ball-field-noise-std-cm` | 相对球位置高斯噪声，单位 cm |
 
-蓝队会在决策层做镜像坐标处理，因此红蓝两队共用同一套 `decider/user_entry.py` 策略。
+`player_id` 和 `robot_id` 是两个概念：前者是仿真实体编号，后者是 MOS 策略编号。单机器人可以手动指定两者；批量启动时建议默认保持 `robot_id = player_id + 1`。
+
+默认坐标语义与 MOS 保持一致：红队按 `AttackRight=True`，蓝队按 `AttackRight=False` 注入 MOS 参数；adapter 不再把蓝队仿真坐标强制镜像成红队视角。MOS dbehavior 内部会按 `AttackRight` 对目标点做 `mirror()` 处理。只有调试旧版“蓝队当红队跑”的兼容路径时才使用 `--mirror-blue`。
+
+调试时可以先有限步运行，确认是否产生非零 `cmd_vel`：
+
+```bash
+conda run --no-capture-output -n k2 python -m mos_adapter.runtime.sim_runner \
+  --ip 127.0.0.1 --port 5555 \
+  --color red \
+  --player-id 0 \
+  --robot-id 1 \
+  --steps 180 \
+  --rate-hz 20 \
+  --timeout-ms 3000 \
+  --gc-state playing \
+  --quiet-mos-logs
+```
+
+启动初期 `dbehavior` 会执行下位机重连初始化、扫头和粒子初始化，前几十帧 `gait=0/cmd_vel=0` 是正常现象。正常进入比赛分支后，runner 结束时会打印类似：
+
+```text
+MOS adapter summary: steps=180 nonzero_cmd_steps=117 first_nonzero_cmd_step=62 kick_steps=0 gait_counts={0: 63, 1: 20, 3: 97} last_cmd=(1.434,0.000,0.000)
+```
+
+如果在 Codex/sandbox 中访问 `127.0.0.1:5555` 超时，但普通终端能连通，请在普通终端或授权的非 sandbox 命令中运行决策端；这是本地 TCP namespace/权限差异，不一定是仿真端异常。
 
 ## 四、纯命令行启动仿真
 
@@ -156,21 +195,21 @@ python sim2sim_runner.py --team-size 3
 | `--team-size` | 每队机器人数量，范围通常为 `0..7` |
 | `--use-referee` | 启用内置裁判盒 |
 
-启动后回到项目根目录，再按第三节启动 Decider。
+启动后回到项目根目录，再按第三节启动 MOS Adapter。
 
 ## 五、多机器人启动建议
 
-每个机器人需要一个 Decider 进程。多机器人测试时，建议先打开多个终端分别启动，便于观察单个机器人的日志：
+每个机器人需要一个 MOS Adapter 进程。多机器人测试时，建议先打开多个终端分别启动，便于观察单个机器人的日志：
 
 ```bash
 # 终端 A
-python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color red --id 0
+python -m mos_adapter.runtime.sim_runner --ip 127.0.0.1 --port 5555 --color red --player-id 0 --robot-id 1
 
 # 终端 B
-python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color red --id 1
+python -m mos_adapter.runtime.sim_runner --ip 127.0.0.1 --port 5555 --color red --player-id 1 --robot-id 2
 
 # 终端 C
-python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color red --id 2
+python -m mos_adapter.runtime.sim_runner --ip 127.0.0.1 --port 5555 --color red --player-id 2 --robot-id 3
 ```
 
 当前动态角色分配规则：
@@ -184,14 +223,19 @@ python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color red --
 
 前锋会按离球距离、面向球代价、面向球门代价综合评分动态选择。其余机器人按场上位置分配支援、防守和守门角色。
 
-固定 Robot ID 映射：
+仿真实体 ID 映射：
 
 - `0..6 -> robot_rp0..robot_rp6`（红队）
 - `7..13 -> robot_bp0..robot_bp6`（蓝队）
 
+MOS 策略 ID 映射：
+
+- 默认 `robot_id = player_id + 1`。
+- 如果需要测试固定角色或特殊编号，可以手动指定 `--robot-id`。
+
 ## 六、常见问题
 
-### 6.1 Decider 连不上仿真
+### 6.1 MOS Adapter 连不上仿真
 
 先确认：
 
@@ -200,9 +244,11 @@ python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color red --
 - `--port` 与 Sim Manager 显示的 ZMQ 端口一致。
 - 防火墙没有拦截该端口。
 
-### 6.2 清理残留 Decider 进程
+### 6.2 清理残留决策进程
 
 ```bash
+ps -ef | grep mos_adapter.runtime.sim_runner | grep -v grep
+pkill -f mos_adapter.runtime.sim_runner
 ps -ef | grep decider.py | grep -v grep
 pkill -f decider.py
 ```
@@ -214,11 +260,11 @@ pkill -f decider.py
 
 ### 6.4 Windows 用户
 
-建议通过 WSL2 或 Linux 服务器运行。单独启动 Decider 时，可在 PowerShell 中把 `python3` 改成 `python`：
+建议通过 WSL2 或 Linux 服务器运行。单独启动 MOS Adapter 时，可在 PowerShell 中把 `python3` 改成 `python`：
 
 ```powershell
 conda activate k2
-python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color red --id 0
+python -m mos_adapter.runtime.sim_runner --ip 127.0.0.1 --port 5555 --color red --player-id 0 --robot-id 1
 ```
 
 ## 七、启动流程总览
@@ -237,16 +283,16 @@ python decider/decider.py --simulation --ip 127.0.0.1 --port 5555 --color red --
                           │
                           ▼
 ┌──────────────────────────────────────────────────────────────┐
-│ 终端 2：启动 Decider                                           │
+│ 终端 2：启动 MOS Adapter                                       │
 │   conda activate k2                                           │
-│   python decider/decider.py \                                 │
-│     --simulation --ip 127.0.0.1 --port 5555 \                 │
-│     --color red --id 0                                        │
+│   python -m mos_adapter.runtime.sim_runner \                   │
+│     --ip 127.0.0.1 --port 5555 \                              │
+│     --color red --player-id 0 --robot-id 1                    │
 └──────────────────────────────────────────────────────────────┘
                           │
                           ▼
-   Decider 通过 ZMQ 连接仿真，并按 decider/user_entry.py 中
-   WSH/dbehavior 风格策略驱动机器人行动。
+   MOS Adapter 通过 ZMQ 连接仿真，调用 dbehavior 生成 ActionCommand，
+   再经 Python 版 motion_hub 输出 cmd_vel/kick/head_cmd。
 ```
 
-启动成功后，在 WebView 页面可以观察机器人找球、追球、盘带、射门、回防和守门等行为。下一步主要通过实跑调参验证多机器人角色分配、蓝队镜像坐标、踢球阈值和守门员危险区阈值。
+启动成功后，在 WebView 页面可以观察机器人找球、追球、盘带、射门、回防和守门等行为。下一步主要通过实跑调参验证多机器人角色分配、`AttackRight` 坐标镜像、踢球阈值和守门员危险区阈值。

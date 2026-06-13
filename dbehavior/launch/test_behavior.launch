@@ -1,0 +1,25 @@
+<launch>
+    <arg name="test_mode" default="seek_ball"/>
+    <arg name="rate_hz" default="30"/>
+    <arg name="role" default="GCStriker"/>
+
+    <node pkg="dbehavior"
+          name="dbehavior_test_$(env ZJUDANCER_ROBOTID)"
+          type="test_behavior_node.py"
+          output="screen"
+          respawn="false"
+          cwd="node">
+
+        <param name="test_mode" value="$(arg test_mode)"/>
+        <param name="rate_hz" value="$(arg rate_hz)"/>
+        <param name="role" value="$(arg role)"/>
+        <param name="RobotId" type="int" value="$(env ZJUDANCER_ROBOTID)"/>
+
+        <rosparam command="load" file="$(find dbehavior)/config/constant.yml"/>
+        <rosparam command="load" file="$(find dbehavior)/config/debug.yml"/>
+        <rosparam command="load" file="$(find dbehavior)/config/move.yml"/>
+        <rosparam command="load" file="$(find dbehavior)/config/role.yml"/>
+    </node>
+
+    <rosparam command="load" file="$(find dconfig)/global.yml"/>
+</launch>

@@ -1,0 +1,28 @@
+# power_rules.yaml — 射门力度决策规则
+# 规则按顺序匹配，命中即返回。最后一条为兜底（无条件匹配）。
+
+rules:
+  - name: "近距离大力射门"
+    conditions:
+      dist_to_goal__lt: 200        # 距离 < 200cm
+      shoot_window_width__gt: 20   # 窗口 > 20°
+    power: HARD
+
+  - name: "窄角度射门"
+    conditions:
+      shoot_window_width__lt: 15   # 窗口 < 15°
+    power: SOFT                     # 精度优先
+
+  - name: "对手逼近"
+    conditions:
+      min_opp_dist__lt: 80         # 最近对手 < 80cm
+    power: HARD                     # 抢在封堵前发力
+
+  - name: "中距离常规射门"
+    conditions:
+      dist_to_goal__lt: 400
+    power: MEDIUM
+
+  - name: "远距离射门"
+    conditions: {}                  # 无条件匹配（兜底）
+    power: HARD                     # 远射需发力

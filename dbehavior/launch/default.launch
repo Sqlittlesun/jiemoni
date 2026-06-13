@@ -1,0 +1,27 @@
+<launch>
+    <!-- Historical note: this arg existed for static role selection, but the
+         node below used to read ZJUDANCER_ROLE from the environment instead. -->
+    <!-- <arg name="role"/> -->
+    <arg name="role" default="GCStriker"/>
+    <node pkg="dbehavior" 
+          name="dbehavior_$(env ZJUDANCER_ROBOTID)" 
+          type="main.py" 
+          output="screen" 
+          respawn="false" 
+          cwd="node" 
+          args="">
+
+        <!-- Historical note: this env var used to override the launch role. -->
+        <param name="role" value="$(env ZJUDANCER_ROLE)"/>
+        <param name="RobotId" type="int" value="$(env ZJUDANCER_ROBOTID)"/>
+
+        <rosparam command="load" file="$(find dbehavior)/config/constant.yml"/>
+        <rosparam command="load" file="$(find dbehavior)/config/debug.yml"/>
+        <rosparam command="load" file="$(find dbehavior)/config/move.yml"/>
+        <rosparam command="load" file="$(find dbehavior)/config/role.yml"/>
+    </node>
+
+    <!--Global parameters-->
+    <rosparam command="load" file="$(find dconfig)/global.yml"/>
+
+</launch>

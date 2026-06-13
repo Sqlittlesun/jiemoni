@@ -1,0 +1,828 @@
+# test_cases.yaml — StrikerActionAdvisor 测试用例
+# 默认球门: 对方 (450, ±65), 己方 (-450, ±65), attack_right=true
+
+test_cases:
+  # ------------------------------------------------------------------
+  # 1. 正面射门（空旷场地）
+  # ------------------------------------------------------------------
+  - name: "空旷场地_正面射门"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: NORMAL
+      opponents: []
+      teammates: []
+    expected:
+      action: SHOOT
+
+  # ------------------------------------------------------------------
+  # 2. 斜前方射门（球在侧翼，门框可见）
+  # ------------------------------------------------------------------
+  - name: "侧翼_斜向射门"
+    world:
+      ball_pos: [200, 150]
+      robot_pos: [190, 140]
+      robot_heading: 0
+      mode: NORMAL
+      opponents: []
+      teammates: []
+    expected:
+      action: SHOOT
+
+  # ------------------------------------------------------------------
+  # 3. 对手密集封堵射门路线 → 被迫传球
+  # ------------------------------------------------------------------
+  - name: "密集封堵_被迫传球"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: NORMAL
+      opponents:
+        - pos: [280, 0]
+          sigma: 100
+        - pos: [280, 50]
+          sigma: 100
+        - pos: [280, -50]
+          sigma: 100
+      teammates:
+        - pos: [250, -80]
+          sigma: 60
+          id: 1
+    expected:
+      action: PASS
+
+  # ------------------------------------------------------------------
+  # 4. 传球路线也被封堵 → fallback（后撤）
+  # ------------------------------------------------------------------
+  - name: "全封堵_后撤"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: NORMAL
+      opponents:
+        - pos: [280, 0]
+          sigma: 100
+        - pos: [280, 50]
+          sigma: 100
+        - pos: [280, -50]
+          sigma: 100
+        - pos: [250, 0]
+          sigma: 100
+        - pos: [230, 80]
+          sigma: 80
+      teammates: []
+    expected:
+      action: RETREAT
+
+  # ------------------------------------------------------------------
+  # 5. 全封堵 → AGGRESSIVE 强行进攻
+  # ------------------------------------------------------------------
+  - name: "全封堵_强行进攻"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: AGGRESSIVE
+      opponents:
+        - pos: [280, 0]
+          sigma: 100
+        - pos: [280, 50]
+          sigma: 100
+        - pos: [280, -50]
+          sigma: 100
+        - pos: [250, 0]
+          sigma: 100
+        - pos: [230, 80]
+          sigma: 80
+      teammates: []
+    expected:
+      action: FORCED_ATTACK
+
+  # ------------------------------------------------------------------
+  # 6. 全封堵 → DRIBBLE 带球
+  # ------------------------------------------------------------------
+  - name: "全封堵_带球前进"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: DRIBBLE
+      opponents:
+        - pos: [280, 0]
+          sigma: 100
+        - pos: [280, 50]
+          sigma: 100
+        - pos: [280, -50]
+          sigma: 100
+        - pos: [250, 0]
+          sigma: 100
+        - pos: [230, 80]
+          sigma: 80
+      teammates: []
+    expected:
+      action: DRIBBLE
+
+  # ------------------------------------------------------------------
+  # 7. 边界附近（球在边线）
+  # ------------------------------------------------------------------
+  - name: "边线附近_仍可射门"
+    world:
+      ball_pos: [200, 280]
+      robot_pos: [190, 270]
+      robot_heading: 0
+      mode: NORMAL
+      opponents: []
+      teammates: []
+    expected:
+      action: SHOOT
+
+  # ------------------------------------------------------------------
+  # 8. 极窄射门角度（球在球场侧边远处）
+  # ------------------------------------------------------------------
+  - name: "极窄角度_远射"
+    world:
+      ball_pos: [100, 250]
+      robot_pos: [90, 240]
+      robot_heading: 0
+      mode: NORMAL
+      opponents: []
+      teammates: []
+    expected:
+      action: SHOOT
+
+  # ------------------------------------------------------------------
+  # 9. 多队友可选_传球给最优
+  # ------------------------------------------------------------------
+  - name: "多队友_选最优方向"
+    world:
+      ball_pos: [150, 0]
+      robot_pos: [140, 0]
+      robot_heading: 0
+      mode: NORMAL
+      opponents:
+        - pos: [200, 0]
+          sigma: 100
+        - pos: [200, 40]
+          sigma: 100
+        - pos: [200, -40]
+          sigma: 100
+        - pos: [230, 0]
+          sigma: 80
+      teammates:
+        - pos: [300, 80]
+          sigma: 60
+          id: 1
+        - pos: [300, -80]
+          sigma: 60
+          id: 2
+        - pos: [100, -50]
+          sigma: 60
+          id: 3    # 这个在我身后，应被 advantage 剔除
+    expected:
+      action: PASS
+
+  # ------------------------------------------------------------------
+  # 10. 无队友_对手多_后撤
+  # ------------------------------------------------------------------
+  - name: "无队友_多人包夹_后撤"
+    world:
+      ball_pos: [100, 0]
+      robot_pos: [90, 0]
+      robot_heading: 0
+      mode: NORMAL
+      opponents:
+        - pos: [150, 0]
+          sigma: 100
+        - pos: [150, 40]
+          sigma: 80
+        - pos: [150, -40]
+          sigma: 80
+        - pos: [80, 60]
+          sigma: 80
+        - pos: [80, -60]
+          sigma: 80
+      teammates: []
+    expected:
+      action: RETREAT
+
+  # ------------------------------------------------------------------
+  # 11. 进攻方向向左
+  # ------------------------------------------------------------------
+  - name: "向左进攻_空旷射门"
+    world:
+      ball_pos: [-200, 0]
+      robot_pos: [-190, 0]
+      robot_heading: 180
+      mode: NORMAL
+      attack_right: false
+      opponents: []
+      teammates: []
+      goal_posts:
+        left_post: [-450, 65]
+        right_post: [-450, -65]
+      own_goal_posts:
+        left_post: [450, 65]
+        right_post: [450, -65]
+    expected:
+      action: SHOOT
+
+  # ------------------------------------------------------------------
+  # 12. 时序一致性_连续帧（相同输入→相同输出）
+  # ------------------------------------------------------------------
+  - name: "时序一致性_连续帧"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: NORMAL
+      opponents:
+        - pos: [280, 0]
+          sigma: 100
+        - pos: [280, 50]
+          sigma: 100
+        - pos: [280, -50]
+          sigma: 100
+      teammates:
+        - pos: [250, -80]
+          sigma: 60
+          id: 1
+    expected:
+      action: PASS
+
+  # ==================================================================
+  # DRIBBLE mode — heading variations
+  # ==================================================================
+
+  # ------------------------------------------------------------------
+  # 13. DRIBBLE open field → still SHOOT
+  # ------------------------------------------------------------------
+  - name: "DRIBBLE_空旷_射门"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: DRIBBLE
+      opponents: []
+      teammates: []
+    expected:
+      action: SHOOT
+
+  # ------------------------------------------------------------------
+  # 14. DRIBBLE blocked, heading=0 → DRIBBLE forward
+  # ------------------------------------------------------------------
+  - name: "DRIBBLE_封堵_前进_heading0"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: DRIBBLE
+      opponents:
+        - pos: [280, 0]
+          sigma: 100
+        - pos: [280, 50]
+          sigma: 100
+        - pos: [280, -50]
+          sigma: 100
+        - pos: [230, 0]
+          sigma: 100
+        - pos: [230, 80]
+          sigma: 80
+      teammates: []
+    expected:
+      action: DRIBBLE
+
+  # ------------------------------------------------------------------
+  # 15. DRIBBLE blocked, heading=90 → DRIBBLE (facing side)
+  # ------------------------------------------------------------------
+  - name: "DRIBBLE_封堵_heading90"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 90
+      mode: DRIBBLE
+      opponents:
+        - pos: [280, 0]
+          sigma: 100
+        - pos: [280, 50]
+          sigma: 100
+        - pos: [280, -50]
+          sigma: 100
+        - pos: [230, 0]
+          sigma: 100
+        - pos: [230, 80]
+          sigma: 80
+      teammates: []
+    expected:
+      action: DRIBBLE
+
+  # ------------------------------------------------------------------
+  # 16. DRIBBLE blocked, heading=-90 → DRIBBLE (facing other side)
+  # ------------------------------------------------------------------
+  - name: "DRIBBLE_封堵_heading_m90"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: -90
+      mode: DRIBBLE
+      opponents:
+        - pos: [280, 0]
+          sigma: 100
+        - pos: [280, 50]
+          sigma: 100
+        - pos: [280, -50]
+          sigma: 100
+        - pos: [230, 0]
+          sigma: 100
+        - pos: [230, 80]
+          sigma: 80
+      teammates: []
+    expected:
+      action: DRIBBLE
+
+  # ------------------------------------------------------------------
+  # 17. DRIBBLE blocked, heading=180 → DRIBBLE (facing own goal!)
+  #     Turn cost should disfavour backward, but forward is blocked;
+  #     dribble should still find the best reachable angle in front.
+  # ------------------------------------------------------------------
+  - name: "DRIBBLE_封堵_heading180"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 180
+      mode: DRIBBLE
+      opponents:
+        - pos: [280, 0]
+          sigma: 100
+        - pos: [280, 50]
+          sigma: 100
+        - pos: [280, -50]
+          sigma: 100
+        - pos: [230, 0]
+          sigma: 100
+      teammates: []
+    expected:
+      action: DRIBBLE
+
+  # ==================================================================
+  # NORMAL mode — heading variations
+  # ==================================================================
+
+  # ------------------------------------------------------------------
+  # 18. Open field, heading=45 → SHOOT (turn cost minor)
+  # ------------------------------------------------------------------
+  - name: "空旷_heading45_射门"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 45
+      mode: NORMAL
+      opponents: []
+      teammates: []
+    expected:
+      action: SHOOT
+
+  # ------------------------------------------------------------------
+  # 19. Open field, heading=90 → SHOOT (facing sideline, still shoots)
+  # ------------------------------------------------------------------
+  - name: "空旷_heading90_射门"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 90
+      mode: NORMAL
+      opponents: []
+      teammates: []
+    expected:
+      action: SHOOT
+
+  # ------------------------------------------------------------------
+  # 20. Open field, heading=-90 → SHOOT
+  # ------------------------------------------------------------------
+  - name: "空旷_heading_m90_射门"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: -90
+      mode: NORMAL
+      opponents: []
+      teammates: []
+    expected:
+      action: SHOOT
+
+  # ==================================================================
+  # Partial block + DRIBBLE — direction should favour open side
+  # ==================================================================
+
+  # ------------------------------------------------------------------
+  # 21. DRIBBLE: opponents only on the left side → dribble right
+  # ------------------------------------------------------------------
+  - name: "DRIBBLE_左侧封堵_向右带球"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: DRIBBLE
+      opponents:
+        - pos: [250, -30]
+          sigma: 100
+        - pos: [250, -70]
+          sigma: 100
+        - pos: [280, -50]
+          sigma: 100
+        - pos: [300, 20]
+          sigma: 100
+      teammates: []
+    expected:
+      action: DRIBBLE
+
+  # ------------------------------------------------------------------
+  # 22. DRIBBLE: opponents only on the right side → dribble left
+  # ------------------------------------------------------------------
+  - name: "DRIBBLE_右侧封堵_向左带球"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: DRIBBLE
+      opponents:
+        - pos: [250, 30]
+          sigma: 100
+        - pos: [250, 70]
+          sigma: 100
+        - pos: [280, 50]
+          sigma: 100
+        - pos: [300, -20]
+          sigma: 100
+      teammates: []
+    expected:
+      action: DRIBBLE
+
+  # ==================================================================
+  # AGGRESSIVE mode — heading variations
+  # ==================================================================
+
+  # ------------------------------------------------------------------
+  # 23. AGGRESSIVE blocked, heading=0 → FORCED_ATTACK toward goal
+  # ------------------------------------------------------------------
+  - name: "AGGRESSIVE_封堵_heading0_强行进攻"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: AGGRESSIVE
+      opponents:
+        - pos: [280, 0]
+          sigma: 100
+        - pos: [280, 50]
+          sigma: 100
+        - pos: [280, -50]
+          sigma: 100
+        - pos: [230, 0]
+          sigma: 100
+        - pos: [230, 80]
+          sigma: 80
+      teammates: []
+    expected:
+      action: FORCED_ATTACK
+
+  # ------------------------------------------------------------------
+  # 24. AGGRESSIVE blocked, heading=90 → FORCED_ATTACK
+  # ------------------------------------------------------------------
+  - name: "AGGRESSIVE_封堵_heading90_强行进攻"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 90
+      mode: AGGRESSIVE
+      opponents:
+        - pos: [280, 0]
+          sigma: 100
+        - pos: [280, 50]
+          sigma: 100
+        - pos: [280, -50]
+          sigma: 100
+        - pos: [230, 0]
+          sigma: 100
+        - pos: [230, 80]
+          sigma: 80
+      teammates: []
+    expected:
+      action: FORCED_ATTACK
+
+  # ==================================================================
+  # Realistic sigma (σ ≈ 200 cm) — production-like opponent influence
+  # ==================================================================
+
+  # ------------------------------------------------------------------
+  # 25. Ball near opponent, slightly offset — opponent blocks goal dir → DRIBBLE
+  # ------------------------------------------------------------------
+  - name: "真实sigma_球近对手_偏正向_带球"
+    world:
+      ball_pos: [100, 10]
+      robot_pos: [0, 0]
+      robot_heading: 0
+      mode: DRIBBLE
+      opponents:
+        - pos: [200, 0]
+          sigma: 200
+      teammates: []
+    expected:
+      action: DRIBBLE
+
+  # ------------------------------------------------------------------
+  # 26. Ball offset from opponent — enough clearance to shoot
+  # ------------------------------------------------------------------
+  - name: "真实sigma_球侧方_仍可射门"
+    world:
+      ball_pos: [150, 100]
+      robot_pos: [0, 0]
+      robot_heading: 0
+      mode: DRIBBLE
+      opponents:
+        - pos: [200, 0]
+          sigma: 200
+      teammates: []
+    expected:
+      action: DRIBBLE
+
+  # ------------------------------------------------------------------
+  # 27. Two opponents pincer, realistic sigma → DRIBBLE away
+  # ------------------------------------------------------------------
+  - name: "真实sigma_双对手包抄_带球"
+    world:
+      ball_pos: [150, 50]
+      robot_pos: [0, 0]
+      robot_heading: 0
+      mode: DRIBBLE
+      opponents:
+        - pos: [200, 100]
+          sigma: 200
+        - pos: [100, -100]
+          sigma: 200
+      teammates: []
+    expected:
+      action: DRIBBLE
+
+  # ------------------------------------------------------------------
+  # 28. Realistic sigma: opponent ahead but far enough → SHOOT
+  # ------------------------------------------------------------------
+  - name: "真实sigma_远敌_仍可射门"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: NORMAL
+      opponents:
+        - pos: [380, 0]
+          sigma: 200
+      teammates: []
+    expected:
+      action: SHOOT
+
+  # ------------------------------------------------------------------
+  # 29. Realistic sigma: two opponents form a wall → PASS
+  # ------------------------------------------------------------------
+  - name: "真实sigma_双敌墙_被迫传球"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: NORMAL
+      opponents:
+        - pos: [320, 0]
+          sigma: 200
+        - pos: [320, 80]
+          sigma: 200
+      teammates:
+        - pos: [350, -150]
+          sigma: 200
+          id: 1
+    expected:
+      action: PASS
+
+  # ------------------------------------------------------------------
+  # 30. Realistic sigma: fully surrounded → RETREAT
+  # ------------------------------------------------------------------
+  - name: "真实sigma_全包夹_后撤"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: NORMAL
+      opponents:
+        - pos: [300, 0]
+          sigma: 200
+        - pos: [300, 80]
+          sigma: 200
+        - pos: [300, -80]
+          sigma: 200
+        - pos: [200, 80]
+          sigma: 200
+      teammates: []
+    expected:
+      action: RETREAT
+
+  # ------------------------------------------------------------------
+  # 31. Realistic sigma: fully surrounded → AGGRESSIVE forced attack
+  # ------------------------------------------------------------------
+  - name: "真实sigma_全包夹_强行进攻"
+    world:
+      ball_pos: [200, 0]
+      robot_pos: [190, 0]
+      robot_heading: 0
+      mode: AGGRESSIVE
+      opponents:
+        - pos: [300, 0]
+          sigma: 200
+        - pos: [300, 80]
+          sigma: 200
+        - pos: [300, -80]
+          sigma: 200
+        - pos: [200, 80]
+          sigma: 200
+      teammates: []
+    expected:
+      action: FORCED_ATTACK
+
+  # ==================================================================
+  # Defensive scenarios — ball in own half
+  # ==================================================================
+
+  # ------------------------------------------------------------------
+  # 32. Ball deep in own half, open field → own-goal repulsion pushes forward
+  # ------------------------------------------------------------------
+  - name: "防守_后场持球_仍可向前"
+    world:
+      ball_pos: [-200, 0]
+      robot_pos: [-190, 0]
+      robot_heading: 0
+      mode: NORMAL
+      opponents: []
+      teammates: []
+    expected:
+      action: SHOOT
+
+  # ------------------------------------------------------------------
+  # 33. Ball in own half, opponent pressing → retreat to safety
+  # ------------------------------------------------------------------
+  - name: "防守_后场被压迫_后撤"
+    world:
+      ball_pos: [-150, 0]
+      robot_pos: [-140, 0]
+      robot_heading: 0
+      mode: NORMAL
+      opponents:
+        - pos: [-80, 0]
+          sigma: 200
+        - pos: [-80, 50]
+          sigma: 200
+        - pos: [-80, -50]
+          sigma: 200
+      teammates: []
+    expected:
+      action: RETREAT
+
+  # ------------------------------------------------------------------
+  # 34. Ball near own box, opponent pressing → AGGRESSIVE clear
+  # ------------------------------------------------------------------
+  - name: "防守_禁区前_强行解围"
+    world:
+      ball_pos: [-350, 0]
+      robot_pos: [-340, 0]
+      robot_heading: 0
+      mode: AGGRESSIVE
+      opponents:
+        - pos: [-300, 0]
+          sigma: 200
+        - pos: [-300, 60]
+          sigma: 200
+      teammates: []
+    expected:
+      action: FORCED_ATTACK
+
+  # ------------------------------------------------------------------
+  # 35. Ball at midfield, robot facing backward → turn cost prevents shoot
+  # ------------------------------------------------------------------
+  - name: "防守_中场面朝后_转向前方"
+    world:
+      ball_pos: [0, 0]
+      robot_pos: [-10, 0]
+      robot_heading: 180
+      mode: NORMAL
+      opponents: []
+      teammates: []
+    expected:
+      action: RETREAT
+
+  # ==================================================================
+  # Sideline / boundary scenarios
+  # ==================================================================
+
+  # ------------------------------------------------------------------
+  # 36. Ball pinned on top sideline by opponent → limited escape
+  # ------------------------------------------------------------------
+  - name: "边线_上方被压制_后撤"
+    world:
+      ball_pos: [150, 280]
+      robot_pos: [140, 270]
+      robot_heading: 0
+      mode: NORMAL
+      opponents:
+        - pos: [220, 270]
+          sigma: 200
+        - pos: [200, 250]
+          sigma: 200
+        - pos: [180, 290]
+          sigma: 200
+      teammates: []
+    expected:
+      action: RETREAT
+
+  # ------------------------------------------------------------------
+  # 37. Ball near bottom sideline, goal visible → still shoot
+  # ------------------------------------------------------------------
+  - name: "边线_下方空旷_仍可射门"
+    world:
+      ball_pos: [200, -270]
+      robot_pos: [190, -260]
+      robot_heading: 0
+      mode: NORMAL
+      opponents: []
+      teammates: []
+    expected:
+      action: SHOOT
+
+  # ------------------------------------------------------------------
+  # 38. Corner: narrow angle but still shootable with min_window=5°
+  # ------------------------------------------------------------------
+  - name: "边线_角旗区_窄角射门"
+    world:
+      ball_pos: [380, 280]
+      robot_pos: [370, 270]
+      robot_heading: 0
+      mode: NORMAL
+      opponents: []
+      teammates:
+        - pos: [400, 200]
+          sigma: 200
+          id: 1
+    expected:
+      action: SHOOT
+
+  # ------------------------------------------------------------------
+  # 39. DRIBBLE along sideline, opponents inside → stay wide
+  # ------------------------------------------------------------------
+  - name: "边线_DRIBBLE_沿边线推进"
+    world:
+      ball_pos: [100, 270]
+      robot_pos: [90, 260]
+      robot_heading: 0
+      mode: DRIBBLE
+      opponents:
+        - pos: [180, 220]
+          sigma: 200
+        - pos: [160, 260]
+          sigma: 200
+      teammates: []
+    expected:
+      action: DRIBBLE
+
+  # ------------------------------------------------------------------
+  # 40. Ball on sideline, robot facing out of bounds → turn cost + sideline → retreat
+  # ------------------------------------------------------------------
+  - name: "边线_面朝界外_后撤"
+    world:
+      ball_pos: [100, 290]
+      robot_pos: [90, 290]
+      robot_heading: 90
+      mode: NORMAL
+      opponents: []
+      teammates: []
+    expected:
+      action: RETREAT
+
+    # ------------------------------------------------------------------
+  # 41. Ball on sideline, robot facing out of bounds → turn cost + sideline → retreat
+  # ------------------------------------------------------------------
+  - name: "测试场景：侧向dribble"
+    world:
+      ball_pos: [-20, -50]
+      robot_pos: [0, 0]
+      robot_heading: 180
+      mode: DRIBBLE
+      attack_right: false
+      goal_posts:
+        left_post: [-450, 65]
+        right_post: [-450, -65]
+      own_goal_posts:
+        left_post: [450, 65]
+        right_post: [450, -65]
+      opponents:
+        - pos: [-130, -80]
+          sigma: 200
+      teammates: []
+    expected:
+      action: DRIBBLE

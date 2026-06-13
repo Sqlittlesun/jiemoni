@@ -19,11 +19,10 @@ dbehavior:
     # 当前有效名称：striker / shadow_striker / defender / goalkeeper / others
     # 如需新增角色类型，请同步更新上述映射表。
     fixed_id_map:
-      "0": striker
       "1": striker
-      "2": goalkeeper
-      "3": shadow_striker
-      "4": defender
+      "2": striker
+      "3": striker
+      "4": striker
     # 估计“已经接近到可以处理球”的距离阈值。
     # ball-time 策略会把球走到这个范围内视作接近完成。
     ball_close_dist: 60
@@ -34,29 +33,24 @@ dbehavior:
     # 用于 ball-time 中估计“从面球切换到面目标”还要多久。
     face_goal_tolerance: 10
   startup:
-    robot_0:
-      start_pos: [-75, 300, -90]
-      init_pos: [-180, 50, 0]
-      reset_mode: point
     robot_1:
-      # start_pos: [-75, -300, 90]
-      # \NOTE:  在workshop分支内，按队友坐标系
-      start_pos: [-75, 300, -90]
-      init_pos: [-180, 50, 0]
+      # \NOTE: 仿真中红蓝 1 号机器人共享该启动模板。
+      start_pos: [0, -300, 90]
+      init_pos: [-170, 110, 0]
       reset_mode: point
     robot_2:
       start_pos: [-75, -300, 90]
-      init_pos: [-180, -50, 0]
+      init_pos: [-170, -110, 0]
       reset_mode: point
     robot_3:
       # \NOTE:  在workshop分支内，按队友坐标系
       # start_pos: [-250, -300, 90]
       start_pos: [-250, 300, -90]
-      init_pos: [-260, -50, 0]
+      init_pos: [-270, 90, 0]
       reset_mode: point
     robot_4:
       start_pos: [-250, -300, 90]
-      init_pos: [-260, 30, 0]
+      init_pos: [-270, -90, 0]
       reset_mode: point
   role:
     striker:
