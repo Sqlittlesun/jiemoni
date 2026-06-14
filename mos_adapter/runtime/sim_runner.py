@@ -12,6 +12,7 @@ from typing import Any, Optional
 from mos_adapter.compat.messages import GCInfo, HeadCommand, PlannerInfo
 from mos_adapter.planner.motion_hub import MotionHubPlanner, PlannerOutput
 from mos_adapter.runtime.dbehavior_runtime import DBehaviorRuntime
+from mos_adapter.sim.command_response import CommandResponseConfig, CommandResponseModel
 from mos_adapter.sim.motion_feedback import SimMotionFeedback
 from mos_adapter.sim.perception_model import PerceptionConfig, PerceptionModel
 from mos_adapter.sim.state_adapter import AdapterConfig, StateAdapter
@@ -79,6 +80,9 @@ class RunnerConfig:
     gc_connected: Optional[bool] = None
     gc_state: Optional[int] = None
     gc_secondary_state: Optional[int] = None
+    sim_yaw_deadband: float = 0.0
+    sim_yaw_gain: float = 1.0
+    sim_yaw_max: Optional[float] = None
 
     @property
     def mos_attack_right(self) -> bool:
@@ -209,6 +213,13 @@ class MosSimRunner:
         else:
             self.runtime = runtime
         self.planner = planner or MotionHubPlanner()
+        self.command_response = CommandResponseModel(
+            CommandResponseConfig(
+                yaw_deadband=config.sim_yaw_deadband,
+                yaw_gain=config.sim_yaw_gain,
+                yaw_max=config.sim_yaw_max,
+            )
+        )
 
     def step_state(self, sim_state: dict[str, Any]) -> RunnerStepResult:
         frame = self.state_adapter.build_frame(sim_state, planner=self.planner_info)
@@ -236,13 +247,17 @@ class MosSimRunner:
     def _log_step(self, frame, planner_output: PlannerOutput) -> None:
         head = planner_output.head_cmd
         cur = frame.motion.curPlat
+        sent_cmd = self.command_response.apply(planner_output.cmd_vel)
         logging.getLogger(__name__).info(
-            "step gait=%s phase=%s cmd=(%.3f,%.3f,%.3f) kick=%s head=(%.1f,%.1f) curPlat=(%.1f,%.1f)",
+            "step gait=%s phase=%s cmd=(%.3f,%.3f,%.3f) sent=(%.3f,%.3f,%.3f) kick=%s head=(%.1f,%.1f) curPlat=(%.1f,%.1f)",
             planner_output.gait_type,
             planner_output.dribble_phase,
             planner_output.cmd_vel[0],
             planner_output.cmd_vel[1],
             planner_output.cmd_vel[2],
+            sent_cmd[0],
+            sent_cmd[1],
+            sent_cmd[2],
             int(planner_output.kick),
             float(getattr(head, "pitch", 0.0)) if head is not None else 0.0,
             float(getattr(head, "yaw", 0.0)) if head is not None else 0.0,
@@ -254,11 +269,12 @@ class MosSimRunner:
         robot = self.state_adapter._find_self_robot(sim_state)
         ball = sim_state.get("ball", {}) if isinstance(sim_state, dict) else {}
         body = action.bodyCmd
+        sent_cmd = self.command_response.apply(planner_output.cmd_vel)
         logging.getLogger(__name__).info(
             "coord color=%s player=%s robot=%s attack_right=%s mirror_blue=%s | "
             "sim robot=(%.3f,%.3f,%.1fdeg) ball=(%.3f,%.3f) | "
             "mos robot=(%.1f,%.1f,%.1fdeg) ball_global=(%.1f,%.1f) ball_field=(%.1f,%.1f) | "
-            "body=(gait=%s x=%.1f y=%.1f t=%.1f power=%.2f) phase=%s cmd=(%.3f,%.3f,%.3f)",
+            "body=(gait=%s x=%.1f y=%.1f t=%.1f power=%.2f) phase=%s cmd=(%.3f,%.3f,%.3f) sent=(%.3f,%.3f,%.3f)",
             self.config.color,
             self.config.player_id,
             self.mos_robot_id,
@@ -285,6 +301,9 @@ class MosSimRunner:
             planner_output.cmd_vel[0],
             planner_output.cmd_vel[1],
             planner_output.cmd_vel[2],
+            sent_cmd[0],
+            sent_cmd[1],
+            sent_cmd[2],
         )
 
     def _maybe_log_diagnostics(self, sim_state: dict[str, Any], frame, action, planner_output: PlannerOutput) -> None:
@@ -303,11 +322,12 @@ class MosSimRunner:
         raw_gc = sim_state.get("gamecontroller", {}) if isinstance(sim_state, dict) else {}
         body = action.bodyCmd
         gc = frame.gc
+        sent_cmd = self.command_response.apply(planner_output.cmd_vel)
         logging.getLogger(__name__).info(
             "diag color=%s player=%s robot=%s attack_right=%s mirror_blue=%s | "
             "sim robot=(%.3f,%.3f,%.1fdeg) ball=(%.3f,%.3f) | "
             "mos robot=(%.1f,%.1f,%.1fdeg) ball_global=(%.1f,%.1f) ball_field=(%.1f,%.1f) | "
-            "body=(gait=%s x=%.1f y=%.1f t=%.1f power=%.2f) phase=%s cmd=(%.3f,%.3f,%.3f) kick=%s | "
+            "body=(gait=%s x=%.1f y=%.1f t=%.1f power=%.2f) phase=%s cmd=(%.3f,%.3f,%.3f) sent=(%.3f,%.3f,%.3f) kick=%s | "
             "gc=(connected=%s state=%s secondary=%s kickoff=%s penalised=%s score=%s:%s secs=%s secondary_time=%s raw=%s)",
             self.config.color,
             self.config.player_id,
@@ -335,6 +355,9 @@ class MosSimRunner:
             planner_output.cmd_vel[0],
             planner_output.cmd_vel[1],
             planner_output.cmd_vel[2],
+            sent_cmd[0],
+            sent_cmd[1],
+            sent_cmd[2],
             int(planner_output.kick),
             bool(gc.connected),
             int(gc.state),
@@ -349,8 +372,9 @@ class MosSimRunner:
         )
 
     def _payload_from_output(self, planner_output: PlannerOutput) -> dict[str, Any]:
+        shaped_cmd = self.command_response.apply(planner_output.cmd_vel)
         payload = {
-            "cmd": [float(v) for v in planner_output.cmd_vel],
+            "cmd": [float(v) for v in shaped_cmd],
             "id": int(self.sim_robot_id),
             "kick": 1 if planner_output.kick else 0,
             "timestamp": time.time(),
@@ -360,6 +384,8 @@ class MosSimRunner:
             "gait_type": int(planner_output.gait_type),
             "dribble_phase": int(planner_output.dribble_phase),
         }
+        if tuple(shaped_cmd) != tuple(planner_output.cmd_vel):
+            payload["raw_cmd"] = [float(v) for v in planner_output.cmd_vel]
         head_cmd = planner_output.head_cmd
         if head_cmd is not None:
             payload["head_cmd"] = _head_command_dict(head_cmd)
@@ -514,6 +540,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--gc-connected", choices=["sim", "true", "false"], default="sim", help="Override MOS GC connected flag; default follows simulator")
     parser.add_argument("--gc-state", default="sim", help="Override MOS GC state: sim, initial, ready, set, playing, finished, or an integer")
     parser.add_argument("--gc-secondary-state", default="sim", help="Override MOS GC secondary state: sim, normal, penaltyshoot, timeout, direct_freekick, indirect_freekick, penaltykick, corner_kick, goal_kick, throw_in, or an integer")
+    parser.add_argument("--sim-yaw-deadband", type=float, default=0.0, help="Sim-only yaw command deadband; |wz| below this is sent to the simulator as 0")
+    parser.add_argument("--sim-yaw-gain", type=float, default=1.0, help="Sim-only yaw command multiplier after deadband")
+    parser.add_argument("--sim-yaw-max", type=float, default=None, help="Sim-only absolute yaw command clamp after gain; unset disables clamp")
     return parser
 
 
@@ -557,6 +586,9 @@ def config_from_args(args: argparse.Namespace, project_root: Path) -> RunnerConf
         gc_connected=None if args.gc_connected == "sim" else args.gc_connected == "true",
         gc_state=_parse_gc_state(args.gc_state),
         gc_secondary_state=_parse_gc_secondary_state(args.gc_secondary_state),
+        sim_yaw_deadband=args.sim_yaw_deadband,
+        sim_yaw_gain=args.sim_yaw_gain,
+        sim_yaw_max=args.sim_yaw_max,
     )
 
 
