@@ -20,8 +20,8 @@ dbehavior:
     # 如需新增角色类型，请同步更新上述映射表。
     fixed_id_map:
       "1": striker
-      "2": striker
-      "3": striker
+      "2": shadow_striker
+      "3": goalkeeper
       "4": striker
     # 估计“已经接近到可以处理球”的距离阈值。
     # ball-time 策略会把球走到这个范围内视作接近完成。

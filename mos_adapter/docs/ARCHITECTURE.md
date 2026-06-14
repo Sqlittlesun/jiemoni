@@ -167,6 +167,8 @@ MH_DEBUG=1 conda run --no-capture-output -n k2 python -m mos_adapter.runtime.sim
 
 ## 4. motion_hub 运球控制器设计
 
+> **注意**：为了降低yaw方向的振荡，`mos_adapter/sim/command_response.py`下，`CommandResponseModel`的`_shape_yaw()`方法中，使用了yaw方向的死区+缩放来进行处理。在后续调整motion_hub踢球动作代码时，可以考虑结合这部分调试
+
 > 此设计为motion_hub_new.py的设计，在实际测试中发现仍存在问题。故需批判性看待此节内容
 
 ### 4.1 背景：为什么 legacy 会振荡？
