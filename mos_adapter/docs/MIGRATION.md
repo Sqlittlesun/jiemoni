@@ -143,6 +143,88 @@ Migration rules:
 - If `dplanner` grows beyond a single C++ file, reconsider extracting a pure C++
   core library and binding that instead of continuing manual porting.
 
+## Runtime Interaction Flow
+
+The simulator and MOS adapter communicate as a lockstep ZMQ request/response
+loop:
+
+1. MotrixSim runs a ZMQ `REP` server.
+2. `mos_adapter.runtime.sim_runner.SimZmqClient` connects as a ZMQ `REQ`
+   client.
+3. Each request sends the command generated from the previous MOS frame:
+   `{"cmd": [vx, vy, wz], "id": sim_robot_id, "kick": 0|1, ...}`.
+4. The simulator applies that command, advances physics, and replies with
+   `{"state": {"robots": [...], "ball": {...}, "gamecontroller": {...}}}`.
+5. `StateAdapter` converts simulator truth into MOS-style `VisionInfo`,
+   `MotionInfo`, `GCInfo`, and `TeamInfo`.
+6. `DBehaviorRuntime` injects those messages into `DBlackboard`, runs one
+   `dbehavior` behavior-tree step, and reads the resulting `ActionCommand`.
+7. `MotionHubPlanner` converts `ActionCommand` into simulator `cmd_vel` and
+   kick state, which becomes the next ZMQ request.
+
+`dbehavior` is therefore not a ZMQ client and does not talk directly to the
+simulator. It still constructs ROS subscribers and publishers, but in simulation
+they are backed by `mos_adapter.compat.ros_shim` in-memory modules.
+
+## Motion Hub Selection
+
+The current default planner is the sim-first implementation in
+`mos_adapter/planner/motion_hub.py`. The original Python port of MOS
+`dplanner` is preserved unchanged in
+`mos_adapter/planner/motion_hub_legacy.py`.
+
+Both files keep the same public interface:
+
+```python
+MotionHubPlanner().step(vision: VisionInfo, action: ActionCommand) -> PlannerOutput
+```
+
+`PlannerOutput` still contains `cmd_vel`, `joy`, `planner_info`, `kick`,
+`head_cmd`, `gait_type`, and `dribble_phase`. The runner defaults to the new
+sim-first planner:
+
+```bash
+python -m mos_adapter.runtime.sim_runner --motion-hub sim
+```
+
+To compare with the previous behavior, explicitly select the legacy planner:
+
+```bash
+python -m mos_adapter.runtime.sim_runner --motion-hub legacy
+```
+
+The sim-first `DRIBBLE` controller treats `ActionCommand.bodyCmd` as a simulator
+control intent:
+
+- `body.x/body.y`: ball global position in cm.
+- `body.t`: desired push or shooting direction in degrees.
+- `body.power`: push strength in `[0, 1]`.
+
+It uses a small state machine:
+
+- phase `1` (`APPROACH`): walk to a point behind the ball along the desired push
+  direction.
+- phase `2` (`ALIGN_BALL`): center the ball in front of the robot.
+- phase `3` (`ALIGN_GOAL`): rotate toward the desired push direction while
+  keeping the ball close.
+- phase `4` (`PUSH`): push forward with lateral and heading correction.
+
+To reduce simulator oscillation, `ALIGN_BALL` is deliberately slow and does not
+rotate toward the final target direction. Once the ball is centered, the planner
+locks the current desired target yaw and uses that locked angle through
+`ALIGN_GOAL` and `PUSH`; this borrows the original motion hub's direction-lock
+idea without coupling lateral ball centering to goal-facing rotation.
+
+`KICK_BALL` is currently a minimal compatibility path because the active MOS
+attack branch emits `DRIBBLE`, not `KICK_BALL`.
+
+Important sim2real warning: the sim-first `DRIBBLE` approach point can require
+walking around the ball to reach a better push direction. That is often fine in
+the simulator, but on a physical robot it can lose head/camera ball tracking and
+break the perception-control loop. Do not deploy this sim-first planner directly
+to hardware. Use the real MOS motion stack or the preserved legacy port for
+sim2real comparisons.
+
 ## Checkpoints
 
 Checkpoint 0, no simulator:

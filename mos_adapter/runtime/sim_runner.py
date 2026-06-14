@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from mos_adapter.compat.messages import GCInfo, HeadCommand, PlannerInfo
 from mos_adapter.planner.motion_hub import MotionHubPlanner, PlannerOutput
+from mos_adapter.planner.motion_hub_legacy import MotionHubPlanner as LegacyMotionHubPlanner
 from mos_adapter.runtime.dbehavior_runtime import DBehaviorRuntime
 from mos_adapter.sim.command_response import CommandResponseConfig, CommandResponseModel
 from mos_adapter.sim.motion_feedback import SimMotionFeedback
@@ -55,6 +56,7 @@ class RunnerConfig:
     attack_right: Optional[bool] = None
     role_param: str = "striker"
     behavior_class: str = "GCDynamic"
+    motion_hub: str = "sim"
     mirror_blue: bool = False
     red_count: int = 7
     sim_team_stride: int = 7
@@ -212,7 +214,7 @@ class MosSimRunner:
                 )
         else:
             self.runtime = runtime
-        self.planner = planner or MotionHubPlanner()
+        self.planner = planner or self._build_planner(config.motion_hub)
         self.command_response = CommandResponseModel(
             CommandResponseConfig(
                 yaw_deadband=config.sim_yaw_deadband,
@@ -220,6 +222,12 @@ class MosSimRunner:
                 yaw_max=config.sim_yaw_max,
             )
         )
+
+    @staticmethod
+    def _build_planner(mode: str):
+        if str(mode).lower() == "legacy":
+            return LegacyMotionHubPlanner()
+        return MotionHubPlanner()
 
     def step_state(self, sim_state: dict[str, Any]) -> RunnerStepResult:
         frame = self.state_adapter.build_frame(sim_state, planner=self.planner_info)
@@ -517,6 +525,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     attack_group.add_argument("--attack-left", action="store_true", help="Force MOS attack_right false")
     parser.add_argument("--role-param", default="striker", help="MOS ~role parameter")
     parser.add_argument("--behavior-class", default="GCDynamic", help="MOS behavior class name")
+    parser.add_argument("--motion-hub", choices=["sim", "legacy"], default="sim", help="Motion planner implementation; sim is default, legacy keeps the original MOS dplanner port")
     parser.add_argument("--mirror-blue", action="store_true", help="Legacy mode: mirror blue simulator coordinates by 180 degrees before passing them to MOS")
     parser.add_argument("--red-count", type=int, default=7, help="Number of red robots for parsing blue ids")
     parser.add_argument("--sim-team-stride", type=int, default=7, help="Simulator fixed robot-id stride between red and blue teams; MotrixSim default is 7")
@@ -561,6 +570,7 @@ def config_from_args(args: argparse.Namespace, project_root: Path) -> RunnerConf
         attack_right=attack_right,
         role_param=args.role_param,
         behavior_class=args.behavior_class,
+        motion_hub=args.motion_hub,
         mirror_blue=args.mirror_blue,
         red_count=args.red_count,
         sim_team_stride=args.sim_team_stride,

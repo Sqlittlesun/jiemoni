@@ -136,6 +136,7 @@ python -m mos_adapter.runtime.sim_runner --ip 127.0.0.1 --port 5555 --color blue
 | `--color` | 队伍颜色，`red` 或 `blue` |
 | `--player-id` | 仿真队内编号，0-based，用于选择 `robot_rp0/rp1` 或 `robot_bp0/bp1` |
 | `--robot-id` | MOS 机器人编号，1-based，用于 `ZJUDANCER_ROBOTID` 和 `~RobotId`；不传时默认 `player_id + 1` |
+| `--motion-hub` | 运动转换实现，默认 `sim`；如需回到旧 MOS dplanner Python port，可用 `--motion-hub legacy` |
 | `--quiet-mos-logs` | 屏蔽 MOS dbehavior 内部大量 `print/ros_shim` 日志，只保留 runner 启动信息和最终 summary |
 | `--debug-coordinates` | 打印 sim→MOS 位姿、球坐标、行为目标、planner phase 和 `cmd_vel`，用于排查坐标/方向问题 |
 | `--gc-state` | 覆盖 MOS 侧看到的裁判盒状态；调试时可用 `--gc-state playing` 跳过仿真裁判盒的 READY/SET 等待 |
@@ -169,6 +170,8 @@ conda run --no-capture-output -n k2 python -m mos_adapter.runtime.sim_runner \
 ```text
 MOS adapter summary: steps=180 nonzero_cmd_steps=117 first_nonzero_cmd_step=62 kick_steps=0 gait_counts={0: 63, 1: 20, 3: 97} last_cmd=(1.434,0.000,0.000)
 ```
+
+当前默认 `motion_hub=sim` 是面向仿真的运动转换器。它会把 `DRIBBLE` 解释成“到球后方控球点、对齐、推进”的状态机，仿真里更稳定，但这个绕到合适方向的过程在真机上可能造成头部/相机丢失球跟踪。不要直接把该 sim-first 逻辑部署到真机；真机或 sim2real 对比请显式使用 `--motion-hub legacy` 或真实 MOS 运动栈。
 
 如果在 Codex/sandbox 中访问 `127.0.0.1:5555` 超时，但普通终端能连通，请在普通终端或授权的非 sandbox 命令中运行决策端；这是本地 TCP namespace/权限差异，不一定是仿真端异常。
 
