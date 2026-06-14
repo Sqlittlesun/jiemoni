@@ -200,30 +200,39 @@ control intent:
 - `body.t`: desired push or shooting direction in degrees.
 - `body.power`: push strength in `[0, 1]`.
 
-It uses a small state machine:
+The default implementation is now a local, stability-first dribble controller.
+It does not try to reproduce the old "go to a point behind the ball" logic.
+Instead it only uses the ball in robot coordinates (`ball_field`) and applies a
+small set of local behaviors:
 
-- phase `1` (`APPROACH`): walk to a point behind the ball along the desired push
-  direction.
-- phase `2` (`ALIGN_BALL`): center the ball in front of the robot.
-- phase `3` (`ALIGN_GOAL`): rotate toward the desired push direction while
-  keeping the ball close.
-- phase `4` (`PUSH`): push forward with lateral and heading correction.
+- phase `1`: approach or recover the ball with bounded forward/lateral/yaw
+  velocity;
+- phase `2`: settle the ball into a stable slot in front of the robot;
+- phase `4`: push forward once the ball is already in that slot.
 
-To reduce simulator oscillation, `ALIGN_BALL` is deliberately slow and does not
-rotate toward the final target direction. Once the ball is centered, the planner
-locks the current desired target yaw and uses that locked angle through
-`ALIGN_GOAL` and `PUSH`; this borrows the original motion hub's direction-lock
-idea without coupling lateral ball centering to goal-facing rotation.
+There is intentionally no requirement that runtime behavior "align phase names"
+with the old implementation. `dribble_phase` remains populated only as a coarse
+diagnostic signal for callers that already expect an integer.
+
+Anti-oscillation protection is built into the controller:
+
+- lateral and yaw outputs are capped conservatively near the ball;
+- `vx`, `vy`, and `wz` are passed through slew-rate limits;
+- when lateral or yaw correction needs to change sign, the command crosses
+  through `0` first instead of immediately flipping sides.
+
+This makes the simulator behavior much less likely to left-right / spin
+oscillate when the ball sits near the robot's feet.
 
 `KICK_BALL` is currently a minimal compatibility path because the active MOS
 attack branch emits `DRIBBLE`, not `KICK_BALL`.
 
-Important sim2real warning: the sim-first `DRIBBLE` approach point can require
-walking around the ball to reach a better push direction. That is often fine in
-the simulator, but on a physical robot it can lose head/camera ball tracking and
-break the perception-control loop. Do not deploy this sim-first planner directly
-to hardware. Use the real MOS motion stack or the preserved legacy port for
-sim2real comparisons.
+Important sim2real warning: this sim-first controller intentionally prefers
+stable local pushing over real-robot behavior fidelity. Its bounded local
+recovery and sign-change damping are suitable for simulator experiments, but are
+not a substitute for the real MOS motion / perception coordination stack. Do
+not deploy this default planner directly to hardware. Use the real MOS motion
+stack or the preserved legacy port for sim2real comparisons.
 
 ## Checkpoints
 

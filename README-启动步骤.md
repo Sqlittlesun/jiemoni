@@ -171,7 +171,7 @@ conda run --no-capture-output -n k2 python -m mos_adapter.runtime.sim_runner \
 MOS adapter summary: steps=180 nonzero_cmd_steps=117 first_nonzero_cmd_step=62 kick_steps=0 gait_counts={0: 63, 1: 20, 3: 97} last_cmd=(1.434,0.000,0.000)
 ```
 
-当前默认 `motion_hub=sim` 是面向仿真的运动转换器。它会把 `DRIBBLE` 解释成“到球后方控球点、对齐、推进”的状态机，仿真里更稳定，但这个绕到合适方向的过程在真机上可能造成头部/相机丢失球跟踪。不要直接把该 sim-first 逻辑部署到真机；真机或 sim2real 对比请显式使用 `--motion-hub legacy` 或真实 MOS 运动栈。
+当前默认 `motion_hub=sim` 是面向仿真的稳定推球控制器。它主要根据 `ball_field` 做局部闭环控制：远球时靠近，近球时把球稳定留在脚前，再持续前推；同时对侧向/转向命令加入限幅、slew rate 和“先过零再反向”的防振荡保护。不要直接把该 sim-first 逻辑部署到真机；真机或 sim2real 对比请显式使用 `--motion-hub legacy` 或真实 MOS 运动栈。
 
 如果在 Codex/sandbox 中访问 `127.0.0.1:5555` 超时，但普通终端能连通，请在普通终端或授权的非 sandbox 命令中运行决策端；这是本地 TCP namespace/权限差异，不一定是仿真端异常。
 

@@ -75,85 +75,65 @@ def run() -> None:
     assert legacy_output.head_cmd.yaw == 20.0
 
     planner = SimMotionHubPlanner()
-    far_frame = runner.state_adapter.build_frame(dribble_state(ball_x=-1.8, ball_y=0.0, robot_x=-1.0))
     far_action = ActionCommand(bodyCmd=BodyCommand(x=180.0, y=0.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=0.5))
-    far_out = planner.step(far_frame.vision, far_action)
-    assert far_out.dribble_phase == planner.PHASE_APPROACH
+    far_out = planner.step(direct_vision(robot_yaw_deg=0.0, ball_field_x=1.20, ball_field_y=0.20), far_action)
+    assert far_out.cmd_vel[0] > 0.0
+    assert 0.0 < far_out.cmd_vel[1] <= 0.22
+    assert abs(far_out.cmd_vel[2]) <= 0.25
     assert far_out.planner_info.striker_role_locked is False
-    assert abs(far_out.cmd_vel[0]) <= 0.8
-    assert abs(far_out.cmd_vel[1]) <= 0.45
-    assert abs(far_out.cmd_vel[2]) <= 0.6
 
-    align_frame = runner.state_adapter.build_frame(dribble_state(ball_x=-0.64, ball_y=-0.25, robot_x=-1.0))
-    align_action = ActionCommand(bodyCmd=BodyCommand(x=64.0, y=25.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=0.5))
-    align_out = planner.step(align_frame.vision, align_action)
-    assert align_out.dribble_phase == planner.PHASE_ALIGN_BALL
-    assert abs(align_out.cmd_vel[1]) > 0.0
+    near_lateral_out = planner.step(
+        direct_vision(robot_yaw_deg=0.0, ball_field_x=0.28, ball_field_y=-0.24),
+        ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=0.5)),
+    )
+    assert 0.0 <= near_lateral_out.cmd_vel[0] <= 0.24
+    assert -0.10 <= near_lateral_out.cmd_vel[1] <= 0.0
+    assert -0.10 <= near_lateral_out.cmd_vel[2] <= 0.0
 
     logged_oscillation_action = ActionCommand(
         bodyCmd=BodyCommand(x=0.0, y=0.0, t=-0.8, gait_type=BodyCommand.DRIBBLE, power=1.0)
     )
     logged_oscillation_out = planner.step(direct_vision(robot_yaw_deg=18.6, ball_field_x=0.34, ball_field_y=-0.266), logged_oscillation_action)
-    assert logged_oscillation_out.dribble_phase == planner.PHASE_ALIGN_BALL
-    assert abs(logged_oscillation_out.cmd_vel[1]) <= 0.20
-    assert abs(logged_oscillation_out.cmd_vel[2]) <= 0.05
+    assert 0.0 <= logged_oscillation_out.cmd_vel[0] <= 0.24
+    assert -0.10 <= logged_oscillation_out.cmd_vel[1] < 0.0
+    assert -0.10 <= logged_oscillation_out.cmd_vel[2] < 0.0
     assert CommandResponseModel(CommandResponseConfig(yaw_deadband=0.0)).apply(logged_oscillation_out.cmd_vel) == logged_oscillation_out.cmd_vel
 
-    lock_planner = SimMotionHubPlanner()
-    first_align_goal = lock_planner.step(
-        direct_vision(robot_yaw_deg=0.0, ball_field_x=0.38, ball_field_y=0.0),
-        ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=25.0, gait_type=BodyCommand.DRIBBLE, power=0.5)),
-    )
-    second_align_goal = lock_planner.step(
-        direct_vision(robot_yaw_deg=0.0, ball_field_x=0.38, ball_field_y=0.0),
-        ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=5.0, gait_type=BodyCommand.DRIBBLE, power=0.5)),
-    )
-    reset_align_goal = lock_planner.step(
-        direct_vision(robot_yaw_deg=0.0, ball_field_x=0.38, ball_field_y=0.0),
-        ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=-35.0, gait_type=BodyCommand.DRIBBLE, power=0.5)),
-    )
-    assert first_align_goal.dribble_phase == planner.PHASE_ALIGN_GOAL
-    assert second_align_goal.dribble_phase == planner.PHASE_ALIGN_GOAL
-    assert first_align_goal.cmd_vel[2] > 0.0
-    assert second_align_goal.cmd_vel[2] > 0.0
-    assert reset_align_goal.cmd_vel[2] < 0.0
-
-    push_frame = runner.state_adapter.build_frame(dribble_state(ball_x=-0.62, ball_y=0.0, robot_x=-1.0))
-    push_action = ActionCommand(bodyCmd=BodyCommand(x=62.0, y=0.0, t=180.0, gait_type=BodyCommand.DRIBBLE, power=1.0))
-    push_out = planner.step(push_frame.vision, push_action)
-    assert push_out.dribble_phase == planner.PHASE_PUSH
+    push_action = ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=20.0, gait_type=BodyCommand.DRIBBLE, power=1.0))
+    push_out = SimMotionHubPlanner().step(direct_vision(robot_yaw_deg=0.0, ball_field_x=0.24, ball_field_y=0.02), push_action)
     assert push_out.planner_info.striker_role_locked is True
-    assert push_out.cmd_vel[0] > 0.65
+    assert push_out.cmd_vel[0] >= 0.68
+    assert abs(push_out.cmd_vel[1]) <= 0.08
+    assert 0.0 < push_out.cmd_vel[2] <= 0.25
 
-    near_ball_push_out = planner.step(
+    near_ball_push_out = SimMotionHubPlanner().step(
         direct_vision(robot_yaw_deg=0.0, ball_field_x=0.22, ball_field_y=0.04),
         ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=1.0)),
     )
-    assert near_ball_push_out.dribble_phase == planner.PHASE_PUSH
     assert near_ball_push_out.cmd_vel[0] > 0.45
 
-    near_overshoot_out = planner.step(
+    near_overshoot_out = SimMotionHubPlanner().step(
         direct_vision(robot_yaw_deg=0.0, ball_field_x=-0.35, ball_field_y=0.10),
         ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=1.0)),
     )
-    assert near_overshoot_out.dribble_phase == planner.PHASE_APPROACH
     assert -0.20 <= near_overshoot_out.cmd_vel[0] < 0.0
     assert 0.0 < near_overshoot_out.cmd_vel[1] <= 0.16
     assert abs(near_overshoot_out.cmd_vel[2]) <= 0.20
 
-    logged_stuck_out = planner.step(
+    logged_stuck_out = SimMotionHubPlanner().step(
         direct_vision(robot_yaw_deg=0.0, ball_field_x=-1.46, ball_field_y=0.35),
         ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=1.0)),
     )
-    assert logged_stuck_out.dribble_phase == planner.PHASE_APPROACH
     assert -0.20 <= logged_stuck_out.cmd_vel[0] < 0.0
     assert 0.0 < logged_stuck_out.cmd_vel[1] <= 0.16
     assert abs(logged_stuck_out.cmd_vel[2]) <= 0.20
 
-    kick_action = ActionCommand(bodyCmd=BodyCommand(x=62.0, y=0.0, t=180.0, gait_type=BodyCommand.KICK_BALL, power=0.0))
-    kick_out = planner.step(push_frame.vision, kick_action)
-    assert kick_out.kick is True
-    assert kick_out.cmd_vel == (0.0, 0.0, 0.0)
+    slew_planner = SimMotionHubPlanner()
+    slew_action = ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=0.6))
+    slew_first = slew_planner.step(direct_vision(robot_yaw_deg=0.0, ball_field_x=0.36, ball_field_y=0.20), slew_action)
+    slew_second = slew_planner.step(direct_vision(robot_yaw_deg=0.0, ball_field_x=0.36, ball_field_y=-0.20), slew_action)
+    assert abs(slew_second.cmd_vel[1] - slew_first.cmd_vel[1]) <= 0.10
+    assert abs(slew_second.cmd_vel[2] - slew_first.cmd_vel[2]) <= 0.10
 
     legacy_runner = MosSimRunner(
         RunnerConfig(

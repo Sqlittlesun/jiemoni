@@ -34,14 +34,16 @@ class CommandResponseModel:
         cfg = self.config
         deadband = max(0.0, float(cfg.yaw_deadband))
         if abs(wz) < deadband:
+            print(f"DEADBAND: {wz} / {deadband}")
             return 0.0
         # \TODO:    静摩擦和动摩擦
-        if wz > 0:
-            wz -= deadband / 2
-        else:
-            wz += deadband / 2
+        # if wz > 0:
+        #     wz -= deadband / 2
+        # else:
+        #     wz += deadband / 2
         shaped = float(cfg.yaw_gain) * wz
         if cfg.yaw_max is not None and math.isfinite(float(cfg.yaw_max)):
             limit = abs(float(cfg.yaw_max))
             shaped = _clamp(shaped, -limit, limit)
+        print(f"SHAPED: {shaped}")
         return shaped
