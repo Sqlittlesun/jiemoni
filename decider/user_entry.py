@@ -15,26 +15,24 @@ import json
 import math
 import os
 import re
+import sys
 import time
 import traceback
-from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
+
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from team_strategy.role_allocation import TeamRobot, allocate_role_names
 
 
 ROLE_STRIKER = "striker"
 ROLE_SHADOW = "shadow_striker"
 ROLE_DEFENDER = "defender"
 ROLE_GOALKEEPER = "goalkeeper"
-
-
-@dataclass
-class RobotState:
-    player_id: int
-    x: float
-    y: float
-    yaw: float
 
 
 class WSHDecision:
@@ -136,11 +134,11 @@ class WSHDecision:
     def _team_color(self) -> str:
         return str(getattr(self.agent, "color", self.agent.get_config().get("color", "red"))).lower()
 
-    def _team_robots(self) -> List[RobotState]:
+    def _team_robots(self) -> List[TeamRobot]:
         sim_state = getattr(self.agent, "_sim_state", {}) or {}
         robots = sim_state.get("robots", []) if isinstance(sim_state, dict) else []
         team_color = self._team_color()
-        team: List[RobotState] = []
+        team: List[TeamRobot] = []
 
         for robot in robots:
             if robot.get("team") != team_color:
@@ -154,21 +152,21 @@ class WSHDecision:
             if team_color == "blue":
                 x, y = -x, -y
                 yaw = self._norm_angle(yaw + math.pi)
-            team.append(RobotState(player_id=player_id, x=x, y=y, yaw=yaw))
+            team.append(TeamRobot(robot_id=player_id, pos_x=x, pos_y=y, yaw=yaw))
 
         if not team:
             self_pos = self.agent.get_self_pos()
             if self_pos is not None:
                 team.append(
-                    RobotState(
-                        player_id=self._local_player_id(),
-                        x=float(self_pos[0]),
-                        y=float(self_pos[1]),
+                    TeamRobot(
+                        robot_id=self._local_player_id(),
+                        pos_x=float(self_pos[0]),
+                        pos_y=float(self_pos[1]),
                         yaw=math.radians(float(self.agent.get_self_yaw())),
                     )
                 )
 
-        return sorted(team, key=lambda r: r.player_id)
+        return sorted(team, key=lambda robot: robot.robot_id)
 
     @staticmethod
     def _parse_player_id(robot: dict, team_color: str) -> Optional[int]:
@@ -182,48 +180,24 @@ class WSHDecision:
             return None
         return int(raw_id)
 
-    def _allocate_roles(self, robots: List[RobotState]) -> Dict[int, str]:
+    def _allocate_roles(self, robots: List[TeamRobot]) -> Dict[int, str]:
         if not robots:
             return {self._local_player_id(): ROLE_STRIKER}
 
-        role_order = self._role_order(len(robots))
-        ordered = list(robots)
         ball = self._ball_global()
+        ball_xy = None if ball is None else (float(ball[0]), float(ball[1]))
+        for robot in robots:
+            robot.sees_ball = ball_xy is not None
+            robot.ball_xy = ball_xy
+            robot.attack_right = True
 
-        if ball is not None:
-            striker = min(robots, key=lambda robot: self._ball_time_score(robot, ball))
-            rest = [
-                robot
-                for robot in sorted(robots, key=lambda r: (-r.x, r.y, r.player_id))
-                if robot.player_id != striker.player_id
-            ]
-            ordered = [striker] + rest
-        else:
-            ordered = sorted(robots, key=lambda r: (-r.x, r.y, r.player_id))
-
-        roles: Dict[int, str] = {}
-        for idx, robot in enumerate(ordered):
-            role_idx = min(idx, len(role_order) - 1)
-            roles[robot.player_id] = role_order[role_idx]
-        return roles
-
-    @staticmethod
-    def _role_order(count: int) -> List[str]:
-        if count <= 1:
-            return [ROLE_STRIKER]
-        if count == 2:
-            return [ROLE_STRIKER, ROLE_DEFENDER]
-        if count == 3:
-            return [ROLE_STRIKER, ROLE_DEFENDER, ROLE_GOALKEEPER]
-        return [ROLE_STRIKER, ROLE_SHADOW, ROLE_DEFENDER, ROLE_GOALKEEPER]
-
-    def _ball_time_score(self, robot: RobotState, ball: np.ndarray) -> float:
-        distance = math.hypot(float(ball[0]) - robot.x, float(ball[1]) - robot.y)
-        face_ball = abs(
-            self._norm_angle(math.atan2(float(ball[1]) - robot.y, float(ball[0]) - robot.x) - robot.yaw)
+        return allocate_role_names(
+            robots,
+            striker_strategy="ball-time",
+            walk_speed=0.8,
+            turn_speed=2.0,
+            attack_target_xy=(self.goal_x, 0.0),
         )
-        face_goal = abs(self._norm_angle(math.atan2(-float(ball[1]), self.goal_x - float(ball[0])) - robot.yaw))
-        return distance / 0.8 + face_ball / 2.0 + face_goal / 5.0
 
     def _log_role(self, role: str, roles: Dict[int, str]) -> None:
         now = time.time()

@@ -1,14 +1,27 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Protocol, TYPE_CHECKING
 
+import math
 import rospy
+import sys
 
 from dmsgs.msg import BehaviorInfo
 from dbehavior.util.mathutil import (Inf, abs_angle_diff, degree_between,
                                      get_dis)
 from dbehavior.util.vecpos import VecPos
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from team_strategy.role_allocation import (
+    TeamRobot,
+    allocate_role_names,
+    role_order_for_count,
+)
 
 if TYPE_CHECKING:
     from dbehavior.core import DBlackboard
@@ -214,11 +227,34 @@ class ScoreBasedRoleAllocator:
 
         return candidates
 
+    def _to_shared_candidate(
+        self,
+        candidate: RobotCandidate,
+        bb: "DBlackboard",
+    ) -> TeamRobot:
+        info = candidate.info
+        robot_pos = getattr(info, 'robot_pos', None)
+        yaw_deg = float(getattr(robot_pos, 'z', 0.0))
+        sees_ball = bool(getattr(info, 'see_ball', False))
+        ball_global = getattr(info, 'ball_global', None)
+        ball_xy = None
+        if sees_ball and ball_global is not None:
+            ball_xy = (float(ball_global.x), float(ball_global.y))
+
+        return TeamRobot(
+            robot_id=candidate.robot_id,
+            pos_x=float(candidate.pos_x),
+            pos_y=float(candidate.pos_y),
+            yaw=math.radians(yaw_deg),
+            sees_ball=sees_ball,
+            ball_xy=ball_xy,
+            attack_right=bool(candidate.attack_right),
+            source=candidate.source,
+        )
+
     def allocate(self, bb: "DBlackboard", exclude_robot_id: Optional[int] = None) -> Dict[int, int]:
         candidates = self._collect_candidates(bb)
         full_count = len(candidates)
-        if exclude_robot_id is not None:
-            candidates = [c for c in candidates if c.robot_id != exclude_robot_id]
         if not candidates:
             rospy.logerr_throttle(
                 5.0,
@@ -226,80 +262,51 @@ class ScoreBasedRoleAllocator:
             return {}
 
         attack_right = bb.param.attack_right
+        shared_candidates = [
+            self._to_shared_candidate(candidate, bb)
+            for candidate in candidates
+        ]
+        fixed_id_map = {
+            int(rid_str): str(role_name)
+            for rid_str, role_name in bb.param.dynamic_role_fixed_id_map.items()
+        }
+        shared_allocation = allocate_role_names(
+            shared_candidates,
+            striker_strategy=self.striker_strategy_name,
+            fixed_id_map=fixed_id_map,
+            exclude_robot_id=exclude_robot_id,
+            walk_speed=max(float(bb.param.walk_speed), 1e-6),
+            turn_speed=max(math.radians(float(bb.param.turn_speed)), 1e-6),
+            close_dist=max(float(bb.param.dynamic_role_ball_close_dist), 0.0),
+            attack_target_xy=(bb.attack_target.x, bb.attack_target.y),
+        )
 
-        if self.striker_strategy_name == 'fixed-id':
-            # 从 YAML 读取固定 ID→角色映射（config/role.yml fixed_id_map）。
-            # raw_map 来自 ROS 参数服务器：YAML 数字键 → 字符串键，值也是字符串角色名。
-            # 因此需要两步转换：rid_str → int(robot_id), role_name → BehaviorInfo 枚举值。
-            # role_name_to_enum() 定义在 parameter.py Parameter.ROLE_NAME_ENUM_MAP。
-            raw_map = bb.param.dynamic_role_fixed_id_map
-            id_role_map = {
-                int(rid_str): bb.param.role_name_to_enum(name)
-                for rid_str, name in raw_map.items()
-            }
-            allocation = {}
-            for candidate in candidates:
-                candidate.score = candidate.robot_id
-                allocation[candidate.robot_id] = id_role_map.get(
-                    candidate.robot_id, BehaviorInfo.ROLE_OTHER)
-            self.last_debug_snapshot = {
-                'attack_right': attack_right,
-                'online': [candidate.snapshot() for candidate in
-                           sorted(candidates, key=lambda c: c.robot_id)],
-                'role_order': [],
-                'allocation': dict(allocation),
-                'striker_strategy': self.striker_strategy_name,
-                'candidate_scores': {c.robot_id: c.robot_id for c in candidates},
-            }
-            rospy.logerr_throttle(10.0, 'FixedIdRoleAllocator allocation: {}'.format({
-                rid: bb.param.role_enum_to_name(role)
-                for rid, role in allocation.items()
-            }))
-            return allocation
+        score_by_id = {candidate.robot_id: candidate.score for candidate in shared_candidates}
+        for candidate in candidates:
+            candidate.score = score_by_id.get(candidate.robot_id, Inf)
 
+        allocation: Dict[int, int] = {
+            robot_id: bb.param.role_name_to_enum(role_name)
+            for robot_id, role_name in shared_allocation.items()
+        }
+        ordered = sorted(
+            candidates,
+            key=lambda candidate: (
+                allocation.get(candidate.robot_id, BehaviorInfo.ROLE_OTHER),
+                candidate.score,
+                -candidate.forward_x(),
+                candidate.pos_y,
+                candidate.robot_id,
+            ),
+        )
+
+        role_order = [
+            bb.param.role_name_to_enum(role_name)
+            for role_name in role_order_for_count(full_count)
+        ]
         if exclude_robot_id is not None:
-            # 锁前锋场景：striker 已被锁定，striker 评分对剩余非 striker 角色分配无意义。
-            # 直接走 x-order 排序即可。
-            for candidate in candidates:
-                candidate.score = Inf
-            ordered = self._x_sorted_candidates(candidates)
-        else:
-            # 正常分配：给每个候选机器人算出当前 striker 评分。
-            for candidate in candidates:
-                candidate.score = self.score_robot(bb, candidate.robot_id, candidate.info)
+            role_order = [role for role in role_order if role != BehaviorInfo.ROLE_STRIKER]
 
-            # 保留一份按 x 排序的列表，供非 striker 角色继续沿用。
-            # 使用每个候选人自己的 attack_right 归一化 forward_x，使得左右攻的机器人可比。
-            x_sorted = self._x_sorted_candidates(candidates)
-
-            if self.striker_strategy_name == 'x-order':
-                ordered = list(x_sorted)
-            else:
-                # 只从可见球的机器人中挑选 striker。
-                finite = [candidate for candidate in candidates if candidate.score < Inf]
-                if finite:
-                    striker = min(
-                        finite,
-                        key=lambda c: (c.score, -c.forward_x(), c.pos_y, c.robot_id))
-                else:
-                    rospy.logerr_throttle(
-                        5.0,
-                        'ScoreBasedRoleAllocator: all striker scores are Inf, fallback to x-order.')
-                    striker = x_sorted[0]
-                # 把选中的 striker 放到最前面，其余继续沿用原 x 排序。
-                ordered = [striker] + [c for c in x_sorted if c.robot_id != striker.robot_id]
-
-        role_order = self.role_order_for_count(full_count)
-        if exclude_robot_id is not None:
-            role_order = [r for r in role_order if r != BehaviorInfo.ROLE_STRIKER]
-
-        allocation: Dict[int, int] = {}
-        # 第四步：按顺序把角色枚举分配给对应机器人。
-        for idx, candidate in enumerate(ordered):
-            role_idx = min(idx, len(role_order) - 1)
-            allocation[candidate.robot_id] = role_order[role_idx]
-
-        # 保存一份调试快照，供黑板在角色切换时打印观察日志。
         self.last_debug_snapshot: Dict[str, Any] = {
             'attack_right': attack_right,
             'online': [candidate.snapshot() for candidate in ordered],
