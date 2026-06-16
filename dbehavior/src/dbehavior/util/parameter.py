@@ -133,6 +133,12 @@ class Parameter:
             getattr(self, 'dynamic_role_face_ball_tolerance', 20.0), default=20.0)
         self.dynamic_role_face_goal_tolerance = self.coerce_number(
             getattr(self, 'dynamic_role_face_goal_tolerance', 10.0), default=10.0)
+        self.dynamic_role_striker_switch_margin = self.coerce_number(
+            rospy.get_param('~dbehavior/dynamic_role/striker_switch_margin', 0.5),
+            default=0.5)
+        self.dynamic_role_striker_switch_ratio = self.coerce_number(
+            rospy.get_param('~dbehavior/dynamic_role/striker_switch_ratio', 0.2),
+            default=0.2)
 
         # Static role remains as compatibility fallback for behavior selection
         # and parameter lookup when dynamic role has not been assigned yet.

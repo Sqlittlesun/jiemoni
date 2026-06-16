@@ -55,7 +55,7 @@ def role_order_for_count(robot_count: int) -> List[str]:
     if robot_count == 2:
         return [ROLE_STRIKER, ROLE_DEFENDER]
     if robot_count == 3:
-        return [ROLE_STRIKER, ROLE_DEFENDER, ROLE_GOALKEEPER]
+        return [ROLE_STRIKER, ROLE_SHADOW_STRIKER, ROLE_DEFENDER]
     return [ROLE_STRIKER, ROLE_SHADOW_STRIKER, ROLE_DEFENDER, ROLE_GOALKEEPER]
 
 
@@ -68,6 +68,9 @@ def allocate_role_names(
     turn_speed: float = 2.0,
     close_dist: float = 0.0,
     attack_target_xy: Optional[Tuple[float, float]] = None,
+    previous_striker_id: Optional[int] = None,
+    striker_switch_margin: float = 0.0,
+    striker_switch_ratio: float = 0.0,
 ) -> Dict[int, str]:
     """给候选机器人分配角色名。
 
@@ -110,14 +113,11 @@ def allocate_role_names(
         x_sorted = _x_sorted(robots)
         finite = [robot for robot in robots if robot.score < float("inf")]
         if finite:
-            striker = min(
+            striker = _select_stable_striker(
                 finite,
-                key=lambda robot: (
-                    robot.score,
-                    -robot.forward_x(),
-                    robot.pos_y,
-                    robot.robot_id,
-                ),
+                previous_striker_id=previous_striker_id,
+                striker_switch_margin=striker_switch_margin,
+                striker_switch_ratio=striker_switch_ratio,
             )
         else:
             striker = x_sorted[0]
@@ -144,6 +144,40 @@ def _allocate_fixed_id(robots: List[TeamRobot], fixed_id_map: Dict[int, str]) ->
 
 def _x_sorted(robots: List[TeamRobot]) -> List[TeamRobot]:
     return sorted(robots, key=lambda robot: (-robot.forward_x(), robot.pos_y, robot.robot_id))
+
+
+def _select_stable_striker(
+    robots: List[TeamRobot],
+    previous_striker_id: Optional[int],
+    striker_switch_margin: float,
+    striker_switch_ratio: float,
+) -> TeamRobot:
+    best = min(robots, key=_striker_sort_key)
+    if previous_striker_id is None or best.robot_id == previous_striker_id:
+        return best
+
+    previous = next(
+        (robot for robot in robots if robot.robot_id == previous_striker_id),
+        None,
+    )
+    if previous is None or previous.score == float("inf"):
+        return best
+
+    margin = max(float(striker_switch_margin), 0.0)
+    ratio = max(float(striker_switch_ratio), 0.0)
+    required_gain = max(margin, abs(previous.score) * ratio)
+    if previous.score - best.score < required_gain:
+        return previous
+    return best
+
+
+def _striker_sort_key(robot: TeamRobot) -> tuple:
+    return (
+        robot.score,
+        -robot.forward_x(),
+        robot.pos_y,
+        robot.robot_id,
+    )
 
 
 def _score_robot(

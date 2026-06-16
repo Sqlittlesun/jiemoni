@@ -17,6 +17,8 @@ from team_strategy.role_arbitration import (
     ROLE_STRIKER,
     ROLE_SUPPORTER,
 )
+from team_strategy.plays import CTX_DANGER_DEFENSE, CTX_LOST_BALL, context_params
+from team_strategy.plays import select_team_context
 from team_strategy.types import SkillRequest, TeamWorldModel
 
 
@@ -27,10 +29,22 @@ def decide_behavior(agent, wm: TeamWorldModel, my_role: str) -> SkillRequest:
         return _striker_behavior(agent, wm)
     if my_role == ROLE_SUPPORTER:
         target = _support_pose(agent, wm)
-        return SkillRequest("move_to_pose", target_xy=target[:2], target_yaw=target[2])
+        context = _team_context(agent, wm)
+        return SkillRequest(
+            "move_to_pose",
+            target_xy=target[:2],
+            target_yaw=target[2],
+            params=context_params(context),
+        )
     if my_role == ROLE_DEFENDER:
         target = _defend_pose(agent, wm)
-        return SkillRequest("move_to_pose", target_xy=target[:2], target_yaw=target[2])
+        context = _team_context(agent, wm)
+        return SkillRequest(
+            "move_to_pose",
+            target_xy=target[:2],
+            target_yaw=target[2],
+            params=context_params(context),
+        )
     if my_role == ROLE_SEARCHER:
         return SkillRequest("find_ball")
     if my_role == ROLE_POSITION:
@@ -59,26 +73,64 @@ def _striker_behavior(agent, wm: TeamWorldModel) -> SkillRequest:
 
 def _support_pose(agent, wm: TeamWorldModel) -> Tuple[float, float, float]:
     field_length, field_width = _field_size(agent.get_config())
-    if wm.team_ball_xy is None:
+    context = select_team_context(wm, field_length, field_width)
+    if wm.team_ball_xy is None or context == CTX_LOST_BALL:
         return _home_pose(agent, ROLE_SUPPORTER)
 
     bx, by = wm.team_ball_xy
-    side = 1.0 if wm.self_agent.number % 2 == 0 else -1.0
-    x = _clip(bx - 0.8, -field_length / 2.0 + 0.8, field_length / 2.0 - 1.0)
-    y = _clip(by + side * 1.2, -field_width / 2.0 + 0.5, field_width / 2.0 - 0.5)
+    if context == CTX_DANGER_DEFENSE:
+        x = _clip(bx - 1.0, -field_length / 2.0 + 1.2, -0.8)
+        y = _clip(by * 0.55, -field_width / 2.0 + 0.8, field_width / 2.0 - 0.8)
+        return (x, y, _yaw_to_ball((x, y), wm.team_ball_xy))
+
+    side = _support_side(wm, by)
+    wide_ball = abs(by) > field_width * 0.22
+    if wide_ball:
+        x = bx - 1.0
+        y = -math.copysign(field_width * 0.18, by)
+    else:
+        x = bx - 0.9
+        y = by + side * field_width * 0.18
+
+    x = _clip(x, -field_length / 2.0 + 1.0, field_length / 2.0 - 1.2)
+    y = _clip(y, -field_width / 2.0 + 0.7, field_width / 2.0 - 0.7)
     return (x, y, _yaw_to_ball((x, y), wm.team_ball_xy))
 
 
 def _defend_pose(agent, wm: TeamWorldModel) -> Tuple[float, float, float]:
     field_length, field_width = _field_size(agent.get_config())
     own_goal = (-field_length / 2.0, 0.0)
-    if wm.team_ball_xy is None:
+    context = select_team_context(wm, field_length, field_width)
+    if wm.team_ball_xy is None or context == CTX_LOST_BALL:
         return _home_pose(agent, ROLE_DEFENDER)
 
     bx, by = wm.team_ball_xy
-    x = _clip((own_goal[0] * 0.55) + (bx * 0.45), own_goal[0] + 0.8, -0.5)
-    y = _clip(by * 0.45, -field_width / 2.0 + 0.6, field_width / 2.0 - 0.6)
+    if context == CTX_DANGER_DEFENSE:
+        x = _clip((own_goal[0] * 0.72) + (bx * 0.28), own_goal[0] + 0.8, -1.0)
+        y = _clip(by * 0.55, -field_width / 2.0 + 0.7, field_width / 2.0 - 0.7)
+        return (x, y, _yaw_to_ball((x, y), wm.team_ball_xy))
+
+    if bx > 0.0:
+        x = -field_length * 0.25
+        y = _clip(by * 0.25, -field_width / 2.0 + 0.8, field_width / 2.0 - 0.8)
+    else:
+        x = (own_goal[0] * 0.50) + (bx * 0.50)
+        y = by * 0.45
+
+    x = _clip(x, own_goal[0] + 0.9, -0.6)
+    y = _clip(y, -field_width / 2.0 + 0.7, field_width / 2.0 - 0.7)
     return (x, y, _yaw_to_ball((x, y), wm.team_ball_xy))
+
+
+def _team_context(agent, wm: TeamWorldModel) -> str:
+    field_length, field_width = _field_size(agent.get_config())
+    return select_team_context(wm, field_length, field_width)
+
+
+def _support_side(wm: TeamWorldModel, ball_y: float) -> float:
+    if abs(ball_y) > 1e-6:
+        return -math.copysign(1.0, ball_y)
+    return 1.0 if wm.self_agent.number % 2 == 0 else -1.0
 
 
 def _home_pose(agent, role: str) -> Tuple[float, float, float]:

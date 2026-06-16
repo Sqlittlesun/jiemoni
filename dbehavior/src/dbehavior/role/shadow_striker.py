@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from math import fabs, atan2, degrees
+from math import fabs, atan2, degrees, sqrt
 
 import rospy
 
@@ -12,6 +12,7 @@ from dbehavior.core import Skill
 from dbehavior.skill import TrackBall, SeekBall
 from dbehavior.util import VecPos
 from dbehavior.util.mathutil import get_dis
+from dmsgs.msg import BehaviorInfo
 
 
 class ShadowStrikerBrain(Skill):
@@ -19,10 +20,9 @@ class ShadowStrikerBrain(Skill):
     计算影子前锋的支援位置，写入 bb.attack_target。
 
     站位逻辑：
-      - X：ball_global.x + config['support_x_offset']
-        （正=比球更靠前/更靠近对方球门，负=比球更靠后）
-      - Y：ball_global.y * coeff 偏向中轴线，
-        并与球保持最小横向间距（防碰撞）。
+      - X：ball_global.x + config['support_x_offset']。
+        默认在球的斜后方，避免和前锋挤在同一路线上。
+      - Y：在多个候选接应点中评分，优先选择传球线路干净、远离对手的弱侧空当。
       - Z（yaw）：动态计算，每帧根据机器人当前位置面向球。
         保证移动过程永远不背对球，无论机器人、球、目标点的相对关系如何。
 
@@ -54,24 +54,9 @@ class ShadowStrikerBrain(Skill):
             else:
                 bx, by = 0, 0
 
-            # X：根据配置偏移
-            target_x = bx + self.support_x_offset
-
-            # Y：偏中轴线，但保持与球的最小横向间距
-            raw_y = by * self.support_y_coeff
-            min_sep_triggered = False
-            if fabs(raw_y - by) < self.support_y_min_sep:
-                min_sep_triggered = True
-                if by >= 0:
-                    target_y = by - self.support_y_min_sep
-                else:
-                    target_y = by + self.support_y_min_sep
-            else:
-                target_y = raw_y
-
-            # 限幅
-            field_half = 280
-            target_y = max(-field_half, min(field_half, target_y))
+            obstacles = self._opponent_positions(bb)
+            target_x, target_y, score, lane_clearance = self._select_support_point(
+                bb, bx, by, obstacles)
 
             # 动态 yaw：从机器人当前位置面向球，而非终态
             # 这保证无论机器人在哪、目标在哪，移动过程永远面朝球
@@ -79,13 +64,15 @@ class ShadowStrikerBrain(Skill):
             target_z = degrees(atan2(by - robot_pos.y, bx - robot_pos.x))
 
             bb.attack_target = VecPos(target_x, target_y, target_z)
+            self._update_receive_lock(bb, bb.attack_target, robot_pos)
 
             rospy.logerr_throttle(
                 1.0,
                 '[ShadowStrikerBrain] ball=(%.0f, %.0f) target=(%.0f, %.0f, %.0f) '
-                'raw_y=%.0f coeff=%.2f min_sep=%.0f sep_trig=%d',
-                bx, by, target_x, target_y, target_z, raw_y,
-                self.support_y_coeff, self.support_y_min_sep, min_sep_triggered)
+                'score=%.1f lane_clear=%.0f opponents=%d receive=%d',
+                bx, by, target_x, target_y, target_z, score,
+                lane_clearance, len(obstacles),
+                int(bool(getattr(bb, 'shadow_receive_active', False))))
         else:
             # 无球视野：中场待命，默认朝向与攻击方向一致
             default_z = 0 if bb.param.attack_right else 180
@@ -93,9 +80,175 @@ class ShadowStrikerBrain(Skill):
             rospy.logerr_throttle(
                 1.0,
                 '[ShadowStrikerBrain] no ball seen, target=(0, 0, %.0f)', default_z)
+            bb.shadow_receive_active = False
 
         bb.kick_enabled = True
         return Status.RUNNING
+
+    def _select_support_point(self, bb, bx, by, obstacles):
+        weak_side = -1 if by >= 0 else 1
+        if fabs(by) < self.support_y_min_sep * 0.5:
+            weak_side = 1 if getattr(bb, 'id', 0) % 2 == 0 else -1
+
+        sep = max(self.support_y_min_sep, 80.0)
+        base_x = bx + self.support_x_offset
+        receive_point = self._planned_receive_point(bb, bx, by)
+        context = getattr(bb, 'team_strategy_context', None)
+        if context == 'ATTACK' and receive_point is not None:
+            candidates = [
+                (receive_point.x, receive_point.y),
+                (receive_point.x - 30.0, receive_point.y + weak_side * 45.0),
+                (receive_point.x - 30.0, receive_point.y - weak_side * 45.0),
+                (receive_point.x - 80.0, weak_side * max(sep, fabs(by) * 0.55)),
+                (bx + (1.0 if bb.param.attack_right else -1.0) * 180.0,
+                 weak_side * max(sep * 1.10, fabs(by) * 0.45)),
+            ]
+        else:
+            candidates = [
+                (base_x, weak_side * max(sep, fabs(by) * 0.55)),
+                (base_x - 40.0, weak_side * max(sep * 1.25, fabs(by) * 0.70)),
+                (bx - 130.0, weak_side * sep),
+                (bx + 20.0, weak_side * max(sep * 1.10, fabs(by) * 0.45)),
+                (base_x, -by * self.support_y_coeff),
+            ]
+        if receive_point is not None:
+            candidates.insert(0, (receive_point.x, receive_point.y))
+        team_target = getattr(bb, 'team_strategy_target', None)
+        if team_target is not None and context != 'ATTACK':
+            candidates.append((float(team_target.x), float(team_target.y)))
+
+        field_x = max(float(getattr(bb.param, 'field_length', 1100.0)) * 0.5 - 50.0, 450.0)
+        field_y = max(float(getattr(bb.param, 'field_width', 600.0)) * 0.5 - 40.0, 250.0)
+        clipped = [
+            (
+                max(-field_x, min(field_x, x)),
+                max(-field_y, min(field_y, y)),
+            )
+            for x, y in candidates
+        ]
+
+        scored = [
+            (self._support_score(bb, bx, by, x, y, obstacles, receive_point), x, y)
+            for x, y in clipped
+        ]
+        best, target_x, target_y = max(
+            scored,
+            key=lambda item: (item[0][0], -fabs(item[2]), item[1]),
+        )
+        return target_x, target_y, best[0], best[1]
+
+    def _support_score(self, bb, bx, by, tx, ty, obstacles, receive_point=None):
+        lane_clearance = self._min_segment_clearance(bx, by, tx, ty, obstacles)
+        nearest_opponent = min(
+            (sqrt((tx - ox) ** 2 + (ty - oy) ** 2) for ox, oy in obstacles),
+            default=250.0,
+        )
+        ball_sep = sqrt((tx - bx) ** 2 + (ty - by) ** 2)
+        desired_sep = max(self.support_y_min_sep, 120.0)
+        spacing_penalty = fabs(ball_sep - desired_sep) * 0.25
+
+        direction = 1.0 if bb.param.attack_right else -1.0
+        context = getattr(bb, 'team_strategy_context', None)
+        forward_progress = max((tx - bx) * direction, 0.0)
+        behind_ball = max((bx - tx) * direction, 0.0)
+        if context == 'ATTACK':
+            position_score = forward_progress * 0.55 - behind_ball * 0.95
+        else:
+            position_score = forward_progress * 0.25 - behind_ball * 0.25
+        receive_bonus = 0.0
+        if receive_point is not None:
+            receive_dist = sqrt((tx - receive_point.x) ** 2 + (ty - receive_point.y) ** 2)
+            receive_bonus = max(220.0 - receive_dist, 0.0) * 1.6
+
+        return (
+            lane_clearance * 1.7
+            + nearest_opponent * 0.9
+            + position_score
+            + receive_bonus
+            - spacing_penalty,
+            lane_clearance,
+        )
+
+    def _planned_receive_point(self, bb, bx, by):
+        striker_info = self._striker_info(bb)
+        target = getattr(striker_info, 'attack_target', None) if striker_info is not None else None
+
+        if target is not None:
+            dx = float(target.x) - bx
+            dy = float(target.y) - by
+        else:
+            dx = 1.0 if bb.param.attack_right else -1.0
+            dy = 0.0
+
+        context = getattr(bb, 'team_strategy_context', None)
+        direction = 1.0 if bb.param.attack_right else -1.0
+        if context == 'ATTACK' and dx * direction < 80.0:
+            dx = direction
+            dy = 0.0
+
+        length = sqrt(dx * dx + dy * dy)
+        if length < 1e-6:
+            dx = 1.0 if bb.param.attack_right else -1.0
+            dy = 0.0
+            length = 1.0
+
+        receive_dist = 260.0 if context == 'ATTACK' else 190.0
+        return VecPos(
+            bx + dx / length * receive_dist,
+            by + dy / length * receive_dist,
+        )
+
+    def _striker_info(self, bb):
+        for robot_id in range(1, bb.param.num_player + 1):
+            if robot_id == bb.id:
+                continue
+            info = bb.get_team_info(robot_id)
+            if info is None:
+                continue
+            if getattr(info, 'role', 0) == BehaviorInfo.ROLE_STRIKER:
+                return info
+        if getattr(bb, 'kicker_id', 0) not in (0, bb.id):
+            return bb.get_team_info(bb.kicker_id)
+        return None
+
+    def _update_receive_lock(self, bb, target, robot_pos):
+        previous = getattr(bb, 'shadow_receive_target', None)
+        if previous is None or get_dis(previous, target) > 60.0:
+            bb.shadow_receive_started = rospy.Time.now().to_sec()
+        bb.shadow_receive_target = target
+        bb.shadow_receive_active = True
+        bb.shadow_receive_arrived = get_dis(robot_pos, target) < 55.0
+        bb.set_state('assisting')
+
+    def _opponent_positions(self, bb):
+        obstacles = getattr(bb.vision_info, 'obstacles_global', []) or []
+        return [
+            (float(item.x), float(item.y))
+            for item in obstacles
+            if hasattr(item, 'x') and hasattr(item, 'y')
+        ]
+
+    @staticmethod
+    def _min_segment_clearance(x1, y1, x2, y2, obstacles):
+        if not obstacles:
+            return 250.0
+        return min(
+            ShadowStrikerBrain._point_segment_distance(ox, oy, x1, y1, x2, y2)
+            for ox, oy in obstacles
+        )
+
+    @staticmethod
+    def _point_segment_distance(px, py, x1, y1, x2, y2):
+        dx = x2 - x1
+        dy = y2 - y1
+        denom = dx * dx + dy * dy
+        if denom <= 1e-6:
+            return sqrt((px - x1) ** 2 + (py - y1) ** 2)
+        t = ((px - x1) * dx + (py - y1) * dy) / denom
+        t = max(0.0, min(1.0, t))
+        cx = x1 + t * dx
+        cy = y1 + t * dy
+        return sqrt((px - cx) ** 2 + (py - cy) ** 2)
 
 
 class GoToSupport(Skill):

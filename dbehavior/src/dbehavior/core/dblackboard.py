@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+import math
+from pathlib import Path
 import rospy
 import sys
 sys.path.append("/home/nvidia/RoboCup_Workspace/lib/devel/lib/python3/dist-packages")
@@ -23,6 +25,54 @@ from dbehavior.util.mathutil import (Inf, abs_angle_diff, degree_between,
                                      get_magnitude, mirror)
 
 from math import sqrt
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from team_strategy.role_arbitration import (
+    ROLE_DEFENDER as TS_ROLE_DEFENDER,
+    ROLE_GOALKEEPER as TS_ROLE_GOALKEEPER,
+    ROLE_POSITION as TS_ROLE_POSITION,
+    ROLE_STRIKER as TS_ROLE_STRIKER,
+    ROLE_SUPPORTER as TS_ROLE_SUPPORTER,
+)
+from team_strategy.role_behavior import decide_behavior as team_decide_behavior
+from team_strategy.plays import select_team_context
+from team_strategy.types import Agent as TeamStrategyAgent
+from team_strategy.types import TeamWorldModel
+
+
+class _TeamStrategyDBehaviorAgent:
+    def __init__(self, bb: "DBlackboard") -> None:
+        self.bb = bb
+
+    def get_config(self) -> dict:
+        field_length, field_width = self.bb._team_strategy_field_size()
+        return {
+            "id": int(self.bb.id),
+            "league": "M",
+            "field_size": {"M": [field_length, field_width]},
+            "formation": {
+                "M": {
+                    TS_ROLE_SUPPORTER: [-2.0, 1.0, 0.0],
+                    TS_ROLE_DEFENDER: [-3.0, 0.0, 0.0],
+                    TS_ROLE_POSITION: [-2.0, 0.0, 0.0],
+                }
+            },
+        }
+
+    def get_ball_distance(self) -> float:
+        try:
+            return get_magnitude(self.bb.ball_field) / 100.0
+        except Exception:
+            return Inf
+
+    def get_ball_angle(self) -> float:
+        try:
+            return math.radians(degree_between(VecPos(), self.bb.ball_field))
+        except Exception:
+            return 0.0
 
 
 class DBlackboard(Blackboard):
@@ -112,6 +162,14 @@ class DBlackboard(Blackboard):
         self.striker_role_locked = False # dplanner 盘球锁定信号
         self.dribble_phase = 0           # dplanner 盘球相位
         self.last_allocation = {}        # 上一帧全队分配结果，供 TUI 显示
+        self.team_strategy_wm = None
+        self.team_strategy_request = None
+        self.team_strategy_context = None
+        self.team_strategy_target = None
+        self.shadow_receive_active = False
+        self.shadow_receive_target = None
+        self.shadow_receive_started = 0.0
+        self.shadow_receive_arrived = False
         # 动态角色分配器在黑板初始化时就按参数构造好。
         # 后续每帧只需要调用 allocate/update 即可。
         self.role_allocator = build_role_allocator(
@@ -739,6 +797,8 @@ class DBlackboard(Blackboard):
             return self.current_role
 
         next_role = allocation[self.id]
+        if self._should_hold_shadow_receiver(next_role):
+            next_role = self.current_role
         if next_role != self.current_role:
             self.log_dynamic_role_observation(next_role)
         self.set_dynamic_role(
@@ -747,6 +807,158 @@ class DBlackboard(Blackboard):
 
         self.last_allocation = dict(allocation)
         return self.current_role
+
+    def _should_hold_shadow_receiver(self, next_role: int) -> bool:
+        if self.current_role != BehaviorInfo.ROLE_SHADOW_STRIKER:
+            return False
+        if next_role != BehaviorInfo.ROLE_STRIKER:
+            return False
+        if not self.shadow_receive_active or self.shadow_receive_target is None:
+            return False
+
+        now = rospy.Time.now().to_sec()
+        if now - float(self.shadow_receive_started or 0.0) > 6.0:
+            return False
+
+        try:
+            if get_magnitude(self.ball_field) < 95.0:
+                return False
+        except Exception:
+            pass
+
+        rospy.logerr_throttle(
+            1.0,
+            '[TeamStrategyBridge] hold shadow_striker while receiving target=({:.0f},{:.0f})'.format(
+                self.shadow_receive_target.x,
+                self.shadow_receive_target.y))
+        return True
+
+    def update_team_strategy_request(self) -> None:
+        try:
+            wm = self._build_team_strategy_world_model()
+            role = self._team_strategy_role_name()
+            request = team_decide_behavior(_TeamStrategyDBehaviorAgent(self), wm, role)
+            field_length, field_width = self._team_strategy_field_size()
+
+            self.team_strategy_wm = wm
+            self.team_strategy_request = request
+            self.team_strategy_context = select_team_context(wm, field_length, field_width)
+            self.team_strategy_target = None
+            if request.target_xy is not None:
+                self.team_strategy_target = VecPos(
+                    float(request.target_xy[0]) * 100.0,
+                    float(request.target_xy[1]) * 100.0,
+                    float(request.target_yaw or 0.0),
+                )
+
+            rospy.logerr_throttle(
+                2.0,
+                '[TeamStrategyBridge] role={} context={} skill={} target={}'.format(
+                    self.current_role_name,
+                    self.team_strategy_context,
+                    request.skill,
+                    self.team_strategy_target))
+        except Exception as exc:
+            self.team_strategy_wm = None
+            self.team_strategy_request = None
+            self.team_strategy_context = None
+            self.team_strategy_target = None
+            rospy.logerr_throttle(
+                2.0,
+                '[TeamStrategyBridge] failed: {}'.format(exc))
+
+    def _build_team_strategy_world_model(self) -> TeamWorldModel:
+        now = rospy.Time.now().to_sec()
+        team_ball_xy = self._team_strategy_ball_xy()
+        team_ball_valid = team_ball_xy is not None
+        all_agents = []
+
+        local_pose = self._team_strategy_self_pose()
+        all_agents.append(
+            TeamStrategyAgent(
+                number=int(self.id),
+                is_goalkeeper=self.current_role_name == 'goalkeeper',
+                pose_xy=(local_pose[0], local_pose[1]),
+                yaw=local_pose[2],
+                sees_ball=bool(self.vision_info.see_ball),
+                ball_xy=team_ball_xy,
+                time_ball_last_seen=now if self.vision_info.see_ball else 0.0,
+                is_upright=True,
+                timestamp=now,
+                role=self.current_role_name,
+            ))
+
+        seen_ids = {int(self.id)}
+        for robot_id in range(1, self.param.num_player + 1):
+            if robot_id in seen_ids:
+                continue
+            info = self.get_team_info(robot_id)
+            if info is None:
+                continue
+            pos = info.robot_pos
+            all_agents.append(
+                TeamStrategyAgent(
+                    number=int(robot_id),
+                    is_goalkeeper=self.param.role_enum_to_name(info.role) == 'goalkeeper',
+                    pose_xy=(float(pos.x) / 100.0, float(pos.y) / 100.0),
+                    yaw=math.radians(float(pos.z)),
+                    sees_ball=bool(info.see_ball),
+                    ball_xy=(
+                        float(info.ball_global.x) / 100.0,
+                        float(info.ball_global.y) / 100.0,
+                    ) if info.see_ball else team_ball_xy,
+                    time_ball_last_seen=now if info.see_ball else 0.0,
+                    is_upright=not bool(getattr(info, 'incapacitated', False)),
+                    timestamp=now,
+                    role=self.param.role_enum_to_name(info.role),
+                ))
+            seen_ids.add(robot_id)
+
+        all_agents = sorted(all_agents, key=lambda item: item.number)
+        self_agent = next(
+            (item for item in all_agents if item.number == self.id),
+            all_agents[0],
+        )
+        return TeamWorldModel(
+            self_agent=self_agent,
+            teammates=[item for item in all_agents if item.number != self_agent.number],
+            all_agents=all_agents,
+            team_ball_xy=team_ball_xy,
+            team_ball_valid=team_ball_valid,
+            team_ball_last_update=now if team_ball_valid else 0.0,
+            game_state='STATE_PLAYING' if self.gc_info.state == GCInfo.STATE_PLAYING else str(self.gc_info.state),
+            set_play=None,
+        )
+
+    def _team_strategy_role_name(self) -> str:
+        mapping = {
+            'striker': TS_ROLE_STRIKER,
+            'shadow_striker': TS_ROLE_SUPPORTER,
+            'defender': TS_ROLE_DEFENDER,
+            'goalkeeper': TS_ROLE_GOALKEEPER,
+        }
+        return mapping.get(self.current_role_name, TS_ROLE_POSITION)
+
+    def _team_strategy_ball_xy(self):
+        try:
+            if not self.see_ball:
+                return None
+            ball = self.ball_global
+            if ball is None:
+                return None
+            return (float(ball.x) / 100.0, float(ball.y) / 100.0)
+        except Exception:
+            return None
+
+    def _team_strategy_self_pose(self):
+        pos = self.vision_info.robot_pos
+        return (float(pos.x) / 100.0, float(pos.y) / 100.0, math.radians(float(pos.z)))
+
+    def _team_strategy_field_size(self):
+        return (
+            max(float(getattr(self.param, 'field_length', 1100.0)) / 100.0, 1.0),
+            max(float(getattr(self.param, 'field_width', 600.0)) / 100.0, 1.0),
+        )
 
 
     def toggle_amcl(self) -> None:

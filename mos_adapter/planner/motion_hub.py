@@ -51,6 +51,12 @@ class MotionCommConfig:
     rotate_ball_x_target: float = 0.45
     rotate_x_kp: float = 1.0
     push_y_kp: float = 2.0
+    decider_close_to_ball: float = 0.55
+    decider_angle_to_dribble: float = 0.489
+    decider_scale_vx: float = 1.5
+    decider_scale_vy: float = 2.0
+    decider_scale_wz: float = 3.0
+    decider_behind_ball_x: float = 0.05
     dribble_push_vx_min: float = 0.4
     dribble_push_vx_max: float = 1.2
     dribble_face_goal_enter_tol_y: float = 0.15
@@ -134,7 +140,7 @@ class MotionHubPlanner:
         else:
             vel = [0.0, 0.0, 0.0]
 
-        striker_role_locked = phase >= 3
+        striker_role_locked = gait_type == BodyCommand.DRIBBLE and phase >= 2
         planner_info = PlannerInfo(striker_role_locked=striker_role_locked, dribble_phase=phase)
         self.prev_dribble_phase = phase
         return PlannerOutput(
@@ -245,64 +251,76 @@ class MotionHubPlanner:
         obstacles: Sequence[Sequence[float]],
     ) -> Tuple[List[float], int]:
         cfg = self.config
-        close_to_ball = cfg.close_to_ball
-        face_ball_angle = math.atan2(ball_global[1] - robot[1], ball_global[0] - robot[0])
-        face_ball_error = _adjust_rad(face_ball_angle - robot[2])
-        face_goal_error = _adjust_rad(action_global[2] - robot[2])
         ball_distance = math.hypot(ball_field[0], ball_field[1])
-        face_ball_tol = _deg_to_rad(cfg.dribble_face_ball_tolerance_deg)
-        face_goal_tol = _deg_to_rad(cfg.dribble_face_goal_tolerance_deg)
+        ball_angle = math.atan2(float(ball_field[1]), float(ball_field[0]))
+        target_angle = _adjust_rad(float(action_global[2]) - float(robot[2]))
 
-        if (
-            not self.goal_yaw_locked
-            and ball_distance <= close_to_ball
-            and abs(face_ball_error) <= face_ball_tol
-            and abs(face_goal_error) > face_goal_tol
-        ):
-            self.locked_goal_yaw = action_global[2]
-            self.goal_yaw_locked = True
+        if ball_distance > cfg.decider_close_to_ball or abs(ball_angle) > cfg.decider_angle_to_dribble:
+            return self._decider_approach_ball(ball_field), 3
+        return self._decider_dribble_to_target(ball_field, target_angle), 3
 
-        effective_goal_yaw = self.locked_goal_yaw if self.goal_yaw_locked else action_global[2]
-        effective_face_goal_error = _adjust_rad(effective_goal_yaw - robot[2])
+    def _decider_approach_ball(self, ball_field: Sequence[float]) -> List[float]:
+        cfg = self.config
+        bx = float(ball_field[0])
+        by = float(ball_field[1])
+        angle = math.atan2(by, bx)
+        distance = math.hypot(bx, by)
+        if bx < cfg.decider_behind_ball_x:
+            vx = -0.35
+            vy = _clamp(by * 1.5, -0.5, 0.5)
+            wz = _clamp(angle * 0.8, -0.45, 0.45)
+            return [
+                vx * cfg.decider_scale_vx,
+                vy * cfg.decider_scale_vy,
+                wz * cfg.decider_scale_wz,
+            ]
+        vx = _clamp((distance - 0.35) * 1.2, -0.2, 0.8)
+        vy = _clamp(by * 1.2, -0.5, 0.5)
+        wz = _clamp(angle * 1.6, -0.9, 0.9)
+        if abs(angle) > math.radians(50.0):
+            vx *= 0.25
+        return [
+            vx * cfg.decider_scale_vx,
+            vy * cfg.decider_scale_vy,
+            wz * cfg.decider_scale_wz,
+        ]
 
-        if ball_distance > close_to_ball:
-            self.goal_yaw_locked = False
-            self.face_goal_hysteresis_active = False
-            target = [ball_global[0], ball_global[1], face_ball_angle]
-            if obstacles:
-                target = self.avoid_obstacles_apf(robot, target, obstacles)
-            return self.generate_velocity(robot, target), 1
+    def _decider_dribble_to_target(self, ball_field: Sequence[float], target_angle: float) -> List[float]:
+        cfg = self.config
+        bx = float(ball_field[0])
+        by = float(ball_field[1])
+        target_angle = _adjust_rad(target_angle)
+        cos_target = math.cos(-target_angle)
+        sin_target = math.sin(-target_angle)
+        bx_aligned = bx * cos_target - by * sin_target
+        by_aligned = bx * sin_target + by * cos_target
 
-        # if abs(face_ball_error) > face_ball_tol:
-        if (abs(face_ball_error) > face_ball_tol and self.prev_dribble_phase != 3) or \
-            (abs(face_ball_error) > 3 * face_ball_tol and self.prev_dribble_phase == 3):
-            wz = _clamp(abs(face_ball_error) * cfg.dribble_kp_angle, cfg.min_angular_speed, cfg.max_angular_speed)
-            if face_ball_error < 0:
-                wz = -wz
-            vx = cfg.rotate_x_kp * (ball_field[0] - cfg.rotate_ball_x_target)
-            print(f"PHASE 2: {vx}, 0.0, {wz}")
-            return [vx, 0.0, wz], 2
+        aligned = (
+            abs(target_angle) < math.radians(22.0)
+            and abs(by_aligned) < 0.15
+            and bx_aligned > 0.05
+        )
+        wanted_ball_x = 0.22 if aligned else 0.42
+        vx_kp = 1.0 if aligned else 0.45
+        vx_aligned = _clamp(
+            (bx_aligned - wanted_ball_x) * vx_kp,
+            -0.25,
+            0.75,
+        )
+        vy_aligned = _clamp(by_aligned * 2.2, -0.65, 0.65)
+        if aligned:
+            vx_aligned = max(vx_aligned, 0.45)
 
-        if abs(effective_face_goal_error) > face_goal_tol:
-            ball_y = effective_face_goal_error / 3.0
-            # if abs(ball_y) > cfg.dribble_face_goal_enter_tol_y:
-            #     self.face_goal_hysteresis_active = True
-            # elif abs(ball_y) < cfg.dribble_face_goal_exit_tol_y:
-            #     self.face_goal_hysteresis_active = False
-            face_goal_hysteresis_active = True
-            vy_mag = cfg.dribble_face_goal_large_vy if self.face_goal_hysteresis_active else cfg.dribble_face_goal_small_vy
-            wz_factor = cfg.dribble_face_goal_wz_factor_large if self.face_goal_hysteresis_active else cfg.dribble_face_goal_wz_factor_small
-            vy = -vy_mag if effective_face_goal_error > 0 else vy_mag
-            wz = -vy / close_to_ball * wz_factor + cfg.yaw_add
-            vx = cfg.rotate_x_kp * (ball_field[0] - cfg.rotate_ball_x_target)
-            # return [vx, vy, wz], 3
-            print(f"PHASE 3: {vx}, {vy}, {wz}")
-            return [vx, vy, wz], 3
-
-        push_power = _clamp(action_global[3] if len(action_global) > 3 else 0.5, 0.0, 1.0)
-        vx = cfg.dribble_push_vx_min + (cfg.dribble_push_vx_max - cfg.dribble_push_vx_min) * push_power
-        vy = cfg.push_y_kp * ball_field[1]
-        return [vx, vy, 0.0], 4
+        cos_back = math.cos(target_angle)
+        sin_back = math.sin(target_angle)
+        vx = vx_aligned * cos_back - vy_aligned * sin_back
+        vy = vx_aligned * sin_back + vy_aligned * cos_back
+        wz = _clamp(target_angle * 1.8, -0.8, 0.8)
+        return [
+            vx * cfg.decider_scale_vx,
+            vy * cfg.decider_scale_vy,
+            wz * cfg.decider_scale_wz,
+        ]
 
     def _kick_ball(
         self,

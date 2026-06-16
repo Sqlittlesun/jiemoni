@@ -98,6 +98,12 @@ class DefenderBrain(Skill):
             self.target = VecPos(-550, self.magic_y)
 
     def execute(self):
+        team_target = getattr(self.bb, 'team_strategy_target', None)
+        if team_target is not None:
+            self.bb.attack_target = team_target
+            self.bb.kick_enabled = True
+            return Status.RUNNING
+
         if self.bb.ball_global is not None:
             ball_global = VecPos.from_vector3(self.bb.ball_global)
             ball_field = VecPos.from_vector3(self.bb.ball_field)
@@ -123,6 +129,25 @@ class DefenderBrain(Skill):
                 self.bb.attack_target = VecPos(-550, 0)
 
         self.bb.kick_enabled = True
+        return Status.RUNNING
+
+
+class GoToTeamStrategyTarget(Skill):
+    def __init__(self, bb):
+        super(GoToTeamStrategyTarget, self).__init__(bb)
+        self.fallback = GoToInitPos(bb)
+
+    def execute(self):
+        target = getattr(self.bb, 'team_strategy_target', None)
+        if target is None:
+            return self.fallback.execute()
+
+        self.bb.behavior_info.dest = target
+        self.bb.behavior_info.final_dest = target
+        if self._got_dest_simple(target, dis_tol=40, angle_tol=35):
+            self.crouch()
+            return Status.SUCCEEDED
+        self.goto_global(target)
         return Status.RUNNING
 
 
@@ -164,7 +189,7 @@ class SimpleDefendBall(DynamicGuardSelector):
             (Parallel(
                 DynamicGuardSelector([(TrackBall(bb), BallSeen()),
                                       (ScanFieldDown(bb), None)]),
-                GoToInitPos(bb)), 
+                GoToTeamStrategyTarget(bb)),
              GotOutOfInitPos(dis_tol=100, angle_tol=50),
              GuardSelector(BallInDefendZone(), GotInitPos(dis_tol=30))),
             (TrackBall(bb), BallSeen(), None),

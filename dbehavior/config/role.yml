@@ -21,7 +21,7 @@ dbehavior:
     fixed_id_map:
       "1": striker
       "2": shadow_striker
-      "3": goalkeeper
+      "3": defender
       "4": striker
     # 估计“已经接近到可以处理球”的距离阈值。
     # ball-time 策略会把球走到这个范围内视作接近完成。
@@ -78,10 +78,9 @@ dbehavior:
       patrol_pos_b: [300, 130, 180]
       team_radius: 150
       # === 新版影子前锋专用字段（ShadowStrikerBrain 读取） ===
-      # support_x_offset: 0       # 相对球的前后偏移 (cm)，正=前方，负=后方
-      support_x_offset: 20       # 相对球的前后偏移 (cm)，正=前方，负=后方
-      support_y_coeff: 0.3      # 偏中轴线的比例系数，越小越靠中
-      support_y_min_sep: 120     # 与球的最小横向间距 (cm)，防碰撞
+      support_x_offset: -80      # 相对球的前后偏移 (cm)，负=斜后方支援，避免和前锋同线
+      support_y_coeff: 0.25     # 球在中路时偏中轴线的比例系数
+      support_y_min_sep: 150    # 与球的最小横向间距 (cm)，肉眼可见地拉开接应宽度
     defender:
       # start_pos: [-300, -300, 90]
       start_pos: [-200, -300, 90]

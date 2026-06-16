@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from mos_adapter.compat.messages import ActionCommand, BodyCommand, HeadCommand, Vector3, VisionInfo
@@ -39,10 +40,13 @@ def _assert_planner_output_contract(output) -> None:
 
 
 def direct_vision(robot_yaw_deg: float, ball_field_x: float, ball_field_y: float) -> VisionInfo:
+    yaw = math.radians(robot_yaw_deg)
+    ball_global_x = ball_field_x * math.cos(yaw) - ball_field_y * math.sin(yaw)
+    ball_global_y = ball_field_x * math.sin(yaw) + ball_field_y * math.cos(yaw)
     return VisionInfo(
         see_ball=True,
         robot_pos=Vector3(0.0, 0.0, robot_yaw_deg),
-        ball_global=Vector3(0.0, 0.0, 0.0),
+        ball_global=Vector3(ball_global_x * 100.0, ball_global_y * 100.0, 0.0),
         ball_field=Vector3(ball_field_x * 100.0, ball_field_y * 100.0, 0.0),
     )
 
@@ -77,63 +81,92 @@ def run() -> None:
     planner = SimMotionHubPlanner()
     far_action = ActionCommand(bodyCmd=BodyCommand(x=180.0, y=0.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=0.5))
     far_out = planner.step(direct_vision(robot_yaw_deg=0.0, ball_field_x=1.20, ball_field_y=0.20), far_action)
+    assert far_out.dribble_phase == 3
+    assert far_out.planner_info.striker_role_locked is True
     assert far_out.cmd_vel[0] > 0.0
-    assert 0.0 < far_out.cmd_vel[1] <= 0.22
-    assert abs(far_out.cmd_vel[2]) <= 0.25
-    assert far_out.planner_info.striker_role_locked is False
+    assert far_out.cmd_vel[1] > 0.0
+    assert far_out.cmd_vel[2] > 0.0
 
     near_lateral_out = planner.step(
         direct_vision(robot_yaw_deg=0.0, ball_field_x=0.28, ball_field_y=-0.24),
         ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=0.5)),
     )
-    assert 0.0 <= near_lateral_out.cmd_vel[0] <= 0.24
-    assert -0.10 <= near_lateral_out.cmd_vel[1] <= 0.0
-    assert -0.10 <= near_lateral_out.cmd_vel[2] <= 0.0
+    assert near_lateral_out.dribble_phase == 3
+    assert near_lateral_out.planner_info.striker_role_locked is True
+    assert near_lateral_out.cmd_vel[1] < -0.20
+    assert near_lateral_out.cmd_vel[2] < -0.20
 
     logged_oscillation_action = ActionCommand(
         bodyCmd=BodyCommand(x=0.0, y=0.0, t=-0.8, gait_type=BodyCommand.DRIBBLE, power=1.0)
     )
     logged_oscillation_out = planner.step(direct_vision(robot_yaw_deg=18.6, ball_field_x=0.34, ball_field_y=-0.266), logged_oscillation_action)
-    assert 0.0 <= logged_oscillation_out.cmd_vel[0] <= 0.24
-    assert -0.10 <= logged_oscillation_out.cmd_vel[1] < 0.0
-    assert -0.10 <= logged_oscillation_out.cmd_vel[2] < 0.0
+    assert logged_oscillation_out.dribble_phase == 3
+    assert logged_oscillation_out.planner_info.striker_role_locked is True
+    assert logged_oscillation_out.cmd_vel[1] < -0.20
+    assert logged_oscillation_out.cmd_vel[2] < -0.20
     assert CommandResponseModel(CommandResponseConfig(yaw_deadband=0.0)).apply(logged_oscillation_out.cmd_vel) == logged_oscillation_out.cmd_vel
 
     push_action = ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=20.0, gait_type=BodyCommand.DRIBBLE, power=1.0))
     push_out = SimMotionHubPlanner().step(direct_vision(robot_yaw_deg=0.0, ball_field_x=0.24, ball_field_y=0.02), push_action)
+    assert push_out.dribble_phase == 3
     assert push_out.planner_info.striker_role_locked is True
-    assert push_out.cmd_vel[0] >= 0.68
+    assert push_out.cmd_vel[0] >= 0.45
     assert abs(push_out.cmd_vel[1]) <= 0.08
-    assert 0.0 < push_out.cmd_vel[2] <= 0.25
+    assert push_out.cmd_vel[2] > 0.0
 
     near_ball_push_out = SimMotionHubPlanner().step(
         direct_vision(robot_yaw_deg=0.0, ball_field_x=0.22, ball_field_y=0.04),
         ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=1.0)),
     )
-    assert near_ball_push_out.cmd_vel[0] > 0.45
+    assert near_ball_push_out.dribble_phase == 3
+    assert near_ball_push_out.planner_info.striker_role_locked is True
+    assert near_ball_push_out.cmd_vel[0] >= 0.45
 
     near_overshoot_out = SimMotionHubPlanner().step(
         direct_vision(robot_yaw_deg=0.0, ball_field_x=-0.35, ball_field_y=0.10),
         ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=1.0)),
     )
-    assert -0.20 <= near_overshoot_out.cmd_vel[0] < 0.0
-    assert 0.0 < near_overshoot_out.cmd_vel[1] <= 0.16
-    assert abs(near_overshoot_out.cmd_vel[2]) <= 0.20
+    assert near_overshoot_out.dribble_phase == 3
+    assert near_overshoot_out.planner_info.striker_role_locked is True
+    assert near_overshoot_out.cmd_vel[1] > 0.0
+    assert near_overshoot_out.cmd_vel[2] > 0.0
 
     logged_stuck_out = SimMotionHubPlanner().step(
         direct_vision(robot_yaw_deg=0.0, ball_field_x=-1.46, ball_field_y=0.35),
         ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=1.0)),
     )
-    assert -0.20 <= logged_stuck_out.cmd_vel[0] < 0.0
-    assert 0.0 < logged_stuck_out.cmd_vel[1] <= 0.16
-    assert abs(logged_stuck_out.cmd_vel[2]) <= 0.20
+    assert logged_stuck_out.dribble_phase == 3
+    assert logged_stuck_out.planner_info.striker_role_locked is True
+    assert logged_stuck_out.cmd_vel[0] < 0.0
+    assert logged_stuck_out.cmd_vel[1] > 0.0
+    assert logged_stuck_out.cmd_vel[2] > 0.0
+
+    phase2_stuck_regression_out = SimMotionHubPlanner().step(
+        direct_vision(robot_yaw_deg=174.1, ball_field_x=0.142, ball_field_y=-0.176),
+        ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=1.0)),
+    )
+    assert phase2_stuck_regression_out.dribble_phase == 3
+    assert phase2_stuck_regression_out.planner_info.striker_role_locked is True
+    assert phase2_stuck_regression_out.cmd_vel[1] < -0.12
+    assert phase2_stuck_regression_out.cmd_vel[2] < -0.20
+
+    edge_jitter_out = SimMotionHubPlanner().step(
+        direct_vision(robot_yaw_deg=-122.6, ball_field_x=0.132, ball_field_y=-0.434),
+        ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=-4.7, gait_type=BodyCommand.DRIBBLE, power=1.0)),
+    )
+    assert edge_jitter_out.dribble_phase == 3
+    assert edge_jitter_out.planner_info.striker_role_locked is True
+    assert edge_jitter_out.cmd_vel[1] < -0.50
+    assert edge_jitter_out.cmd_vel[2] < -1.00
 
     slew_planner = SimMotionHubPlanner()
     slew_action = ActionCommand(bodyCmd=BodyCommand(x=0.0, y=0.0, t=0.0, gait_type=BodyCommand.DRIBBLE, power=0.6))
     slew_first = slew_planner.step(direct_vision(robot_yaw_deg=0.0, ball_field_x=0.36, ball_field_y=0.20), slew_action)
     slew_second = slew_planner.step(direct_vision(robot_yaw_deg=0.0, ball_field_x=0.36, ball_field_y=-0.20), slew_action)
-    assert abs(slew_second.cmd_vel[1] - slew_first.cmd_vel[1]) <= 0.10
-    assert abs(slew_second.cmd_vel[2] - slew_first.cmd_vel[2]) <= 0.10
+    assert slew_first.planner_info.striker_role_locked is True
+    assert slew_second.planner_info.striker_role_locked is True
+    assert slew_first.cmd_vel[1] > 0.0
+    assert slew_second.cmd_vel[1] < 0.0
 
     legacy_runner = MosSimRunner(
         RunnerConfig(

@@ -19,6 +19,8 @@ from team_strategy.role_arbitration import (
 )
 from team_strategy.role_allocation import TeamRobot, allocate_role_names, role_order_for_count
 from team_strategy.role_behavior import decide_behavior
+from team_strategy.plays import CTX_ATTACK, CTX_DANGER_DEFENSE, CTX_LOST_BALL
+from team_strategy.plays import select_team_context
 from team_strategy.types import Agent, SkillRequest, TeamWorldModel
 from team_strategy.world_model import build_world_model
 
@@ -33,9 +35,13 @@ __all__ = [
     "ROLE_SEARCHER",
     "ROLE_STRIKER",
     "ROLE_SUPPORTER",
+    "CTX_ATTACK",
+    "CTX_DANGER_DEFENSE",
+    "CTX_LOST_BALL",
     "allocate_role_names",
     "arbitrate_role",
     "build_world_model",
     "decide_behavior",
     "role_order_for_count",
+    "select_team_context",
 ]

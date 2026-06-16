@@ -145,8 +145,20 @@ class StrikerBrain(Skill):
         """
         if self.injected_teammates is not None:
             return self.injected_teammates
-        # TODO: derive from team communication
-        return []
+        teammates = []
+        for robot_id in range(1, self.bb.param.num_player + 1):
+            if robot_id == self.bb.id:
+                continue
+            info = self.bb.get_team_info(robot_id)
+            if info is None:
+                continue
+            teammates.append(
+                PlayerInfo(
+                    pos=VecPos.from_vector3(info.robot_pos),
+                    sigma=120.0,
+                    id=robot_id,
+                ))
+        return teammates
 
     def execute(self):
         bb = self.bb

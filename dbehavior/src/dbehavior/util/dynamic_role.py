@@ -118,6 +118,7 @@ class ScoreBasedRoleAllocator:
 
     def __init__(self, striker_strategy: str = 'ball-time') -> None:
         self.striker_strategy_name = striker_strategy
+        self.last_striker_id: Optional[int] = None
         # 所有 striker 评估策略都注册在这里，方便通过参数切换。
         self.strategies = {
             'x-order': XOrderScoreStrategy(),
@@ -144,8 +145,8 @@ class ScoreBasedRoleAllocator:
 
         注意这里保留了原有工程约定：
         - 2 人时优先 striker + defender
-        - 3 人时优先 striker + defender + goalie
-        也就是说 supporter 不是在所有人数下都会出现。
+        - 3 人时优先 striker + shadow_striker + defender，便于仿真中直接看到进攻接应三角。
+        - 4 人时再加入 goalkeeper。
         """
         # \FIXME:   为了测试影子前锋的逻辑，一台机器的时候当守门员
         #           两台机器的时候是前锋和影子前锋
@@ -163,9 +164,8 @@ class ScoreBasedRoleAllocator:
         if robot_count == 3:
             return [
                 BehaviorInfo.ROLE_STRIKER,
-                # BehaviorInfo.ROLE_SUPPORTER,
+                BehaviorInfo.ROLE_SHADOW_STRIKER,
                 BehaviorInfo.ROLE_DEFENDER,
-                BehaviorInfo.ROLE_GOALIE,
             ]
         return [
             BehaviorInfo.ROLE_STRIKER,
@@ -279,7 +279,22 @@ class ScoreBasedRoleAllocator:
             turn_speed=max(math.radians(float(bb.param.turn_speed)), 1e-6),
             close_dist=max(float(bb.param.dynamic_role_ball_close_dist), 0.0),
             attack_target_xy=(bb.attack_target.x, bb.attack_target.y),
+            previous_striker_id=exclude_robot_id or self.last_striker_id,
+            striker_switch_margin=max(
+                float(getattr(bb.param, 'dynamic_role_striker_switch_margin', 0.5)),
+                0.0),
+            striker_switch_ratio=max(
+                float(getattr(bb.param, 'dynamic_role_striker_switch_ratio', 0.2)),
+                0.0),
         )
+
+        if exclude_robot_id is not None:
+            self.last_striker_id = exclude_robot_id
+        else:
+            for robot_id, role_name in shared_allocation.items():
+                if role_name == 'striker':
+                    self.last_striker_id = robot_id
+                    break
 
         score_by_id = {candidate.robot_id: candidate.score for candidate in shared_candidates}
         for candidate in candidates:
@@ -313,6 +328,7 @@ class ScoreBasedRoleAllocator:
             'role_order': list(role_order),
             'allocation': dict(allocation),
             'striker_strategy': self.striker_strategy_name,
+            'previous_striker_id': self.last_striker_id,
             'candidate_scores': {
                 candidate.robot_id: candidate.score for candidate in candidates
             },

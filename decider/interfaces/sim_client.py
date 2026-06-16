@@ -50,18 +50,20 @@ class SimClient:
         self.client.connect()
         self.logger.info(f"Connected to Sim Server at {self.addr}")
         
-    def communicate(self, cmd_vel=[0.0, 0.0, 0.0], robot_id=0, gc_cmd=None):
+    def communicate(self, cmd_vel=[0.0, 0.0, 0.0], robot_id=0, gc_cmd=None, kick=0):
         """
         Send command and wait for state.
         cmd_vel: [vx, vy, w]
         robot_id: int (default 0)
         gc_cmd: optional [global_cmd, team_cmd, player_cmd, player_number, side]
                 for referee state transitions (e.g. [1,0,0,0,0] = INITIAL→READY)
+        kick: optional one-shot kick trigger, forwarded to the simulator protocol.
         Returns: proper state dict or None on failure
         """
         req = {
             "cmd": cmd_vel,
             "id": robot_id,
+            "kick": int(kick),
             "timestamp": time.time()
         }
         if gc_cmd is not None:
